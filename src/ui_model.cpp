@@ -117,7 +117,7 @@ std::string hint_for(const std::string &code, const std::string &bot_name)
     if (code == "waiting_host") return "It joins as soon as the host starts the meeting.";
     if (code == "waiting_room") return "Admit " + who + " from the waiting room in Zoom.";
     if (code == "waiting_permission")
-        return "In Zoom, the host clicks Allow on the recording request, or makes " + who + " a co-host.";
+        return "In Zoom, the host allows recording for " + who + " or makes it a co-host.";
     if (code == "reconnecting") return "Zoom lost the connection. It keeps trying.";
     if (code == "in_meeting") return "Asking the host for permission to record.";
     if (code == "leaving") return "Telling Zoom the bot is leaving.";

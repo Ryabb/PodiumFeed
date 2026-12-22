@@ -244,6 +244,7 @@ void ZoomBot::onMeetingStatusChanged(ZOOMSDK::MeetingStatus status, int result)
         stop_raw();                  // permission must be re-checked after breakouts / reconnects
         m_in_meeting = true;
         m_privilege_requested = false;
+        m_permission_declined = false;
         m_my_id = 0;
         m_next_raw_try_ms = 0;
         m_next_request_ms = 0;
@@ -296,11 +297,14 @@ void ZoomBot::onLocalRecordingPrivilegeRequestStatus(ZOOMSDK::RequestLocalRecord
         logx::info("Host allowed recording.");
         m_privilege_retry = true;
     } else {
-        logx::warn(status == ZOOMSDK::RequestLocalRecording_Denied
-                       ? "Host denied recording permission. Asking again in 60 s."
-                       : "Recording permission request timed out. Asking again in 60 s.");
-        m_privilege_requested = false;
-        m_next_request_ms = tick_ms() + 60000;
+        // Ask only once: no repeat requests after a "no" or no answer. The host can still
+        // allow recording later (Participants list, or make the bot a co-host).
+        logx::warn(std::string(status == ZOOMSDK::RequestLocalRecording_Denied
+                                   ? "Host denied recording permission."
+                                   : "The host didn't answer the recording request.") +
+                   " Not asking again: the host can allow recording for \"" + m_cfg.bot_name +
+                   "\" from the Participants list, or make it a co-host.");
+        m_permission_declined = true;
     }
 }
 
@@ -343,7 +347,9 @@ void ZoomBot::try_start_raw(int64_t now_ms)
     }
 
     logx::status("meeting", "waiting_permission",
-                 "In meeting " + pretty_id(m_meeting_number) + ": waiting for the host to allow recording");
+                 "In meeting " + pretty_id(m_meeting_number) +
+                     (m_permission_declined ? ": the host didn't allow recording"
+                                            : ": waiting for the host to allow recording"));
     if (!m_privilege_requested && now_ms >= m_next_request_ms) {
         const ZOOMSDK::SDKError err = m_rec->RequestLocalRecordingPrivilege();
         if (err == ZOOMSDK::SDKERR_SUCCESS) {
@@ -361,9 +367,12 @@ void ZoomBot::try_start_raw(int64_t now_ms)
         }
     }
     if (now_ms >= m_next_wait_log_ms) {
-        m_next_wait_log_ms = now_ms + 30000;
-        logx::warn("Waiting for recording permission: the host must click Allow, or make \"" +
-                   m_cfg.bot_name + "\" a co-host.");
+        m_next_wait_log_ms = now_ms + (m_permission_declined ? 120000 : 30000);
+        logx::warn(m_permission_declined
+                       ? "No recording permission. Waiting for the host to allow \"" + m_cfg.bot_name +
+                             "\" from the Participants list, or make it a co-host."
+                       : "Waiting for recording permission: the host must click Allow, or make \"" +
+                             m_cfg.bot_name + "\" a co-host.");
     }
 }
 
@@ -762,9 +771,10 @@ void ZoomBot::follow_speaker(int64_t now_ms)
             if (auto *me = parts->GetMySelfUser()) m_my_id = me->GetUserID();
 
     if (m_privilege_lost.exchange(false) && m_raw_started) {
-        logx::warn("Recording permission was removed. Asking again.");
+        logx::warn("Recording permission was removed. Stopped capturing; not asking again.");
         stop_raw();
-        m_privilege_requested = false;
+        m_privilege_requested = true;    // don't ask again after the host took it away
+        m_permission_declined = true;
     }
     if (m_raw_started && (m_renderer_gone || !m_renderer)) {
         logx::warn("Zoom closed the video renderer; restarting it.");

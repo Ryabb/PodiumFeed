@@ -165,7 +165,8 @@ private:
     bool m_in_meeting = false;
     bool m_raw_started = false;
     bool m_audio_subscribed = false;
-    bool m_privilege_requested = false;
+    bool m_privilege_requested = false;   // asked the host this session (we ask only once)
+    bool m_permission_declined = false;   // host said no / didn't answer / took it away
     bool m_request_fail_logged = false;
     std::atomic<bool> m_self_unsub{false};
     int64_t m_next_raw_try_ms = 0;

@@ -227,6 +227,7 @@ Logs are written to `build\Release\logs\ZoomSpeakerNDI.log`.
 | `NDI runtime not found` | Install the NDI Runtime 6.3+ (see [Requirements](#requirements)) |
 | `Zoom sign-in failed: Client ID or secret is wrong` | Copy them into `.env` again |
 | `Waiting for recording permission` | The host clicks **Allow**, or makes the bot a co-host. Check the recording settings in [step 1](#1-create-the-zoom-app) |
+| `Host denied recording permission. Not asking again` | The app asks only once. The host can still allow it: **Participants → More → Allow Record** next to the bot, or make it a co-host |
 | `meeting is hosted on a different Zoom account` | The meeting must be hosted on the Zoom account that owns the app |
 | Picture never switches | Lower `SILENCE_DB` (e.g. `-50`) and make sure people are unmuted |
 | Camera-off speakers show initials, not their photo | They have no Zoom profile picture, joined as a guest, or the host turned on *Hide profile pictures* |
