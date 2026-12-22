@@ -1,8 +1,8 @@
-// ZoomSpeakerNDI: joins a Zoom meeting and sends the active speaker as an NDI source.
+// PodiumFeed: joins a Zoom meeting and sends the active speaker as an NDI source.
 //
-//   ZoomSpeakerNDI.exe                      (double-click) settings window
-//   ZoomSpeakerNDI.exe <meeting id> [passcode]
-//   ZoomSpeakerNDI.exe --test-pattern [seconds]
+//   PodiumFeed.exe                      (double-click) settings window
+//   PodiumFeed.exe <meeting id> [passcode]
+//   PodiumFeed.exe --test-pattern [seconds]
 #include "platform.h"
 #include "chat_presenter.h"
 #include "config.h"
@@ -76,11 +76,11 @@ int64_t now_ms()
 void usage()
 {
     std::cout <<
-        "ZoomSpeakerNDI - sends the Zoom active speaker as an NDI source\n\n"
-        "  ZoomSpeakerNDI                           settings window (also: double-click the exe)\n"
-        "  ZoomSpeakerNDI <meeting id> [passcode]   join a meeting\n"
-        "  ZoomSpeakerNDI --test-pattern [seconds]  send colour bars + tone (no Zoom)\n"
-        "  ZoomSpeakerNDI --help\n\n"
+        "PodiumFeed - sends the Zoom active speaker as an NDI source\n\n"
+        "  PodiumFeed                           settings window (also: double-click the exe)\n"
+        "  PodiumFeed <meeting id> [passcode]   join a meeting\n"
+        "  PodiumFeed --test-pattern [seconds]  send colour bars + tone (no Zoom)\n"
+        "  PodiumFeed --help\n\n"
         "Settings come from .env next to the exe (see .env.example).\n"
         "Press Ctrl+C to leave the meeting and exit.\n";
 }
@@ -199,7 +199,7 @@ int run(int argc, char **argv)
     }
     std::error_code ec;
     fs::create_directories(dir / "logs", ec);
-    logx::open((dir / "logs" / "ZoomSpeakerNDI.log").string());
+    logx::open((dir / "logs" / "PodiumFeed.log").string());
 
 #if defined(ZSN_WIN)
     SetConsoleOutputCP(CP_UTF8);   // participant names can be non-ASCII

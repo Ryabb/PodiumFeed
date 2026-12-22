@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ZoomSpeakerNDI LANGUAGES CXX)
+project(PodiumFeed LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,9 +36,9 @@ target_link_libraries(unit_tests PRIVATE speaker_core)
 add_test(NAME unit_tests COMMAND unit_tests)
 
 # ---- The app ------------------------------------------------------------------
-add_executable(ZoomSpeakerNDI src/main.cpp src/ndi_sender.cpp src/chat_presenter.cpp src/settings_window.cpp)
-target_include_directories(ZoomSpeakerNDI PRIVATE third_party/ndi)
-target_link_libraries(ZoomSpeakerNDI PRIVATE speaker_core)
+add_executable(PodiumFeed src/main.cpp src/ndi_sender.cpp src/chat_presenter.cpp src/settings_window.cpp)
+target_include_directories(PodiumFeed PRIVATE third_party/ndi)
+target_link_libraries(PodiumFeed PRIVATE speaker_core)
 
 if(WIN32)
     if(NOT EXISTS "${ZOOM_SDK_DIR}/h/zoom_sdk.h" OR NOT EXISTS "${ZOOM_SDK_DIR}/lib/sdk.lib")
@@ -47,17 +47,17 @@ if(WIN32)
             "Pass -DZOOM_SDK_DIR=C:/sdk/zoom-sdk/x64 (the folder with h\\, lib\\ and bin\\).")
     endif()
     # res/app.rc: the exe/window icon and the tray icons.
-    target_sources(ZoomSpeakerNDI PRIVATE src/zoom_bot.cpp src/tray.cpp src/ui_gfx.cpp res/app.rc)
-    target_include_directories(ZoomSpeakerNDI PRIVATE "${ZOOM_SDK_DIR}/h" res)
-    target_compile_definitions(ZoomSpeakerNDI PRIVATE WIN32 UNICODE _UNICODE)
-    target_link_libraries(ZoomSpeakerNDI PRIVATE "${ZOOM_SDK_DIR}/lib/sdk.lib"
+    target_sources(PodiumFeed PRIVATE src/zoom_bot.cpp src/tray.cpp src/ui_gfx.cpp res/app.rc)
+    target_include_directories(PodiumFeed PRIVATE "${ZOOM_SDK_DIR}/h" res)
+    target_compile_definitions(PodiumFeed PRIVATE WIN32 UNICODE _UNICODE)
+    target_link_libraries(PodiumFeed PRIVATE "${ZOOM_SDK_DIR}/lib/sdk.lib"
         d2d1 dwrite dwmapi uxtheme comctl32 comdlg32 shell32)
 
     # The SDK's DLLs (and its sub-folders) must sit next to the exe.
-    add_custom_command(TARGET ZoomSpeakerNDI POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${ZOOM_SDK_DIR}/bin" "$<TARGET_FILE_DIR:ZoomSpeakerNDI>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/.env.example" "$<TARGET_FILE_DIR:ZoomSpeakerNDI>/.env.example"
-        COMMENT "Copying Zoom SDK runtime next to ZoomSpeakerNDI.exe")
+    add_custom_command(TARGET PodiumFeed POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${ZOOM_SDK_DIR}/bin" "$<TARGET_FILE_DIR:PodiumFeed>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/.env.example" "$<TARGET_FILE_DIR:PodiumFeed>/.env.example"
+        COMMENT "Copying Zoom SDK runtime next to PodiumFeed.exe")
 else()
-    target_link_libraries(ZoomSpeakerNDI PRIVATE ${CMAKE_DL_LIBS})   # dlopen for NDI
+    target_link_libraries(PodiumFeed PRIVATE ${CMAKE_DL_LIBS})   # dlopen for NDI
 endif()

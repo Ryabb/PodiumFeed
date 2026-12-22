@@ -113,7 +113,7 @@ const char *short_status(Phase p)
 
 std::string hint_for(const std::string &code, const std::string &bot_name)
 {
-    const std::string who = "\xE2\x80\x9C" + (bot_name.empty() ? std::string("Speaker Feed") : bot_name) + "\xE2\x80\x9D";
+    const std::string who = "\xE2\x80\x9C" + (bot_name.empty() ? std::string("Podium Feed") : bot_name) + "\xE2\x80\x9D";
     if (code == "waiting_host") return "It joins as soon as the host starts the meeting.";
     if (code == "waiting_room") return "Admit " + who + " from the waiting room in Zoom.";
     if (code == "waiting_permission")

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.jpg" alt="Zoom Speaker NDI" width="100%">
+  <img src="docs/images/banner.jpg" alt="Podium Feed" width="100%">
 </p>
 
 <p align="center">
@@ -23,13 +23,13 @@
 
 ---
 
-**Zoom Speaker NDI** is a small Windows app that joins a Zoom meeting as a participant called
-**Speaker Feed**, follows whoever is talking, and sends their video and the mixed meeting audio to OBS
+**Podium Feed** is a small Windows app for Zoom. It joins a meeting as a participant called
+**Podium Feed**, follows whoever is talking, and sends their video and the mixed meeting audio to OBS
 as a single NDI source, **ZOOM ACTIVE SPEAKER**. No Zoom Rooms licence or capture card needed.
 
 ```mermaid
 flowchart LR
-    Z["Zoom meeting"] -->|Meeting SDK| B["Zoom Speaker NDI<br/>(joins as Speaker Feed)"]
+    Z["Zoom meeting"] -->|Meeting SDK| B["Podium Feed<br/>(joins the meeting)"]
     B -->|"NDI: ZOOM ACTIVE SPEAKER"| O["OBS + DistroAV"]
     B -.->|"NDI: ZOOM CHAT (optional)"| O
 ```
@@ -129,8 +129,8 @@ Then install the **NDI Runtime 6.3+** ([download](https://github.com/DistroAV/Di
 ### 3. Build
 
 ```powershell
-git clone https://github.com/Ryabb/Zoom-ActiveSpeaker-NDI.git
-cd Zoom-ActiveSpeaker-NDI
+git clone https://github.com/Ryabb/PodiumFeed.git
+cd PodiumFeed
 .\scripts\build.ps1                       # or: .\scripts\build.ps1 -ZoomSdk D:\path\to\x64
 ```
 
@@ -143,13 +143,13 @@ copy .env.example build\Release\.env
 notepad build\Release\.env               # paste the Client ID and Client Secret
 ```
 
-Keep `.env` next to `ZoomSpeakerNDI.exe`. It holds your Zoom credentials, so never commit it.
+Keep `.env` next to `PodiumFeed.exe`. It holds your Zoom credentials, so never commit it.
 
 ## Usage
 
 ### Settings window
 
-Double-click **`ZoomSpeakerNDI.exe`**.
+Double-click **`PodiumFeed.exe`**.
 
 1. Enter the **meeting ID** and **passcode**, and change any settings in the sidebar pages. Changes
    save to `.env` by themselves, so they're filled in next time. (The Client ID and Secret stay in
@@ -161,15 +161,15 @@ Double-click **`ZoomSpeakerNDI.exe`**.
 The tray icon shows the status too: click it for a pop-up with the current speaker, or right-click
 for **Open**, **Stop** and **Exit**. If something goes wrong, the pop-up appears by itself.
 
-When Zoom asks, the host must **allow recording** for *Speaker Feed* (or make it a co-host).
+When Zoom asks, the host must **allow recording** for *Podium Feed* (or make it a co-host).
 
 ### Command line
 
 ```powershell
 cd build\Release
-.\ZoomSpeakerNDI.exe --test-pattern       # colour bars + tone
-.\ZoomSpeakerNDI.exe 12345678901 passcode # join a meeting; Ctrl+C to leave
-.\ZoomSpeakerNDI.exe --help
+.\PodiumFeed.exe --test-pattern       # colour bars + tone
+.\PodiumFeed.exe 12345678901 passcode # join a meeting; Ctrl+C to leave
+.\PodiumFeed.exe --help
 ```
 
 To make a running instance leave the meeting from a script, create an empty file named `STOP` next to the exe.
@@ -197,7 +197,7 @@ All settings live in `.env` next to the exe. See [`.env.example`](.env.example) 
 |---|---|---|
 | `ZOOM_SDK_CLIENT_ID`, `ZOOM_SDK_CLIENT_SECRET` | | Credentials from your Zoom Marketplace app (required) |
 | `MEETING_ID`, `MEETING_PASSCODE` | | Meeting the settings window joins (saved by the window) |
-| `BOT_NAME` | `Speaker Feed` | Name in the participant list |
+| `BOT_NAME` | `Podium Feed` | Name in the participant list |
 | `NDI_NAME` | `ZOOM ACTIVE SPEAKER` | Source name in OBS |
 | `RESOLUTION` | `720` | `360`, `720` or `1080` (1080 depends on your Zoom plan) |
 | `SWITCH_DELAY_MS` | `600` | How long someone must be loudest before the feed cuts to them |
@@ -218,7 +218,7 @@ All settings live in `.env` next to the exe. See [`.env.example`](.env.example) 
 | `ZOOM_ZAK` | | Only if meetings require signed-in users |
 | `ZOOM_OBF_TOKEN` | | Only for meetings hosted on another Zoom account |
 
-Logs are written to `build\Release\logs\ZoomSpeakerNDI.log`.
+Logs are written to `build\Release\logs\PodiumFeed.log`.
 
 ## Troubleshooting
 
@@ -245,4 +245,4 @@ The NDI headers in `third_party/ndi` are covered by the MIT notice in each file 
 is not included; download it from Zoom under Zoom's terms.
 
 <sub>NDI® is a registered trademark of Vizrt NDI AB. Zoom is a trademark of Zoom Communications, Inc.
-This project is not affiliated with or endorsed by either.</sub>
+Podium Feed is not affiliated with or endorsed by either.</sub>

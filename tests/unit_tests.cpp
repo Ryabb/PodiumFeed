@@ -64,7 +64,7 @@ static void test_config()
         "# comment\r\n"
         "ZOOM_SDK_CLIENT_ID=abc123\r\n"
         "export ZOOM_SDK_CLIENT_SECRET=\"s3cr#t\"\n"
-        "BOT_NAME='Speaker Feed 2'\n"
+        "BOT_NAME='Podium Feed 2'\n"
         "RESOLUTION=1080   # full HD\n"
         "SWITCH_DELAY_MS=900\n"
         "MIN_HOLD_MS=abc\n"
@@ -76,7 +76,7 @@ static void test_config()
     const std::string problems = c.apply(kv);
     CHECK(c.client_id == "abc123");
     CHECK(c.client_secret == "s3cr#t");
-    CHECK(c.bot_name == "Speaker Feed 2");
+    CHECK(c.bot_name == "Podium Feed 2");
     CHECK(c.resolution == 1080);
     CHECK(c.switch_delay_ms == 900);
     CHECK(c.min_hold_ms == 2000);                 // bad value -> default
@@ -486,7 +486,7 @@ static void test_settings_form()
     auto v = config_values(c);
     CHECK(v.at("NO_CAMERA") == "skip" && v.at("BOT_NAME") == "Old Bot");
     v["SWITCH_DELAY_MS"] = "800";
-    v["BOT_NAME"] = "Speaker Feed 2";
+    v["BOT_NAME"] = "Podium Feed 2";
     v["NO_CAMERA"] = "picture";            // default, but VIDEO_ONLY=true would win -> must be written
     v["MEETING_ID"] = "123 4567 8901";
     v["MEETING_PASSCODE"] = "a #1";        // needs quotes
@@ -494,7 +494,7 @@ static void test_settings_form()
     const std::string out = update_env_text(env, v);
     CHECK(out.compare(0, 3, "\xEF\xBB\xBF") == 0);
     CHECK(out.find("SWITCH_DELAY_MS=800     # someone must be the loudest\r\n") != std::string::npos);
-    CHECK(out.find("  export BOT_NAME=Speaker Feed 2\r\n") != std::string::npos);
+    CHECK(out.find("  export BOT_NAME=Podium Feed 2\r\n") != std::string::npos);
     CHECK(out.find("ZOOM_SDK_CLIENT_SECRET=s3cret #x\r\n") != std::string::npos);   // untouched
     CHECK(out.find("ZOOM_SDK_CLIENT_ID=abc\r\n") != std::string::npos);
     CHECK(out.find("\r\n\r\n# Saved by the settings window\r\n") != std::string::npos);
