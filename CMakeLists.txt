@@ -1,0 +1,63 @@
+cmake_minimum_required(VERSION 3.20)
+project(ZoomSpeakerNDI LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Folder of the Windows Zoom Meeting SDK for your CPU, i.e. the one that
+# contains h\zoom_sdk.h, lib\sdk.lib and bin\sdk.dll (usually ...\x64).
+set(ZOOM_SDK_DIR "${CMAKE_SOURCE_DIR}/third_party/zoom-sdk" CACHE PATH "Zoom Meeting SDK (x64 folder)")
+
+# ---- Core logic (no Zoom / NDI), unit-tested on any OS -----------------------
+add_library(speaker_core STATIC
+    src/audio_levels.cpp
+    src/chat_overlay.cpp
+    src/config.cpp
+    src/idle_frame.cpp
+    src/jwt.cpp
+    src/log.cpp
+    src/settings_form.cpp
+    src/speaker_card.cpp
+    src/speaker_director.cpp
+    src/test_pattern.cpp
+    src/ui_model.cpp)
+target_include_directories(speaker_core PUBLIC src)
+
+if(MSVC)
+    target_compile_options(speaker_core PUBLIC /W3 /utf-8 /EHsc)
+    target_compile_definitions(speaker_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(speaker_core PRIVATE -Wall -Wextra)
+endif()
+
+enable_testing()
+add_executable(unit_tests tests/unit_tests.cpp)
+target_link_libraries(unit_tests PRIVATE speaker_core)
+add_test(NAME unit_tests COMMAND unit_tests)
+
+# ---- The app ------------------------------------------------------------------
+add_executable(ZoomSpeakerNDI src/main.cpp src/ndi_sender.cpp src/chat_presenter.cpp src/settings_window.cpp)
+target_include_directories(ZoomSpeakerNDI PRIVATE third_party/ndi)
+target_link_libraries(ZoomSpeakerNDI PRIVATE speaker_core)
+
+if(WIN32)
+    if(NOT EXISTS "${ZOOM_SDK_DIR}/h/zoom_sdk.h" OR NOT EXISTS "${ZOOM_SDK_DIR}/lib/sdk.lib")
+        message(FATAL_ERROR
+            "Zoom Meeting SDK not found at ${ZOOM_SDK_DIR}.\n"
+            "Pass -DZOOM_SDK_DIR=C:/sdk/zoom-sdk/x64 (the folder with h\\, lib\\ and bin\\).")
+    endif()
+    # res/app.rc: the exe/window icon and the tray icons.
+    target_sources(ZoomSpeakerNDI PRIVATE src/zoom_bot.cpp src/tray.cpp src/ui_gfx.cpp res/app.rc)
+    target_include_directories(ZoomSpeakerNDI PRIVATE "${ZOOM_SDK_DIR}/h" res)
+    target_compile_definitions(ZoomSpeakerNDI PRIVATE WIN32 UNICODE _UNICODE)
+    target_link_libraries(ZoomSpeakerNDI PRIVATE "${ZOOM_SDK_DIR}/lib/sdk.lib"
+        d2d1 dwrite dwmapi uxtheme comctl32 comdlg32 shell32)
+
+    # The SDK's DLLs (and its sub-folders) must sit next to the exe.
+    add_custom_command(TARGET ZoomSpeakerNDI POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${ZOOM_SDK_DIR}/bin" "$<TARGET_FILE_DIR:ZoomSpeakerNDI>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/.env.example" "$<TARGET_FILE_DIR:ZoomSpeakerNDI>/.env.example"
+        COMMENT "Copying Zoom SDK runtime next to ZoomSpeakerNDI.exe")
+else()
+    target_link_libraries(ZoomSpeakerNDI PRIVATE ${CMAKE_DL_LIBS})   # dlopen for NDI
+endif()

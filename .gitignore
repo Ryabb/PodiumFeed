@@ -1,0 +1,8 @@
+.env
+build/
+out/
+logs/
+third_party/zoom-sdk/
+.vs/
+*.user
+.DS_Store
