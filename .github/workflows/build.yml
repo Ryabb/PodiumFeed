@@ -1,0 +1,125 @@
+# Builds SimpleSpeakerFeed.exe on every push and pull request.
+# Pushing a tag like v1.2.0 also makes a DRAFT GitHub release with the ready-to-run zip;
+# check it on the Releases page and press Publish.
+#
+# The Zoom Meeting SDK can't be in this public repo, so the Windows job downloads it from a
+# DRAFT release (tag $SDK_TAG, asset zoom-sdk-<version>-x64.zip holding h/, lib/, bin/).
+# Drafts are only visible to people with write access, so forks and pull requests from forks
+# can't read it: they only run the unit tests. Never publish that draft.
+#
+# No Zoom credentials are used or built in: every install brings its own Client ID/Secret in .env.
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and run the unit tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target unit_tests
+          ctest --test-dir build --output-on-failure
+
+  windows:
+    needs: unit-tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    permissions:
+      contents: write   # read the draft SDK release, draft releases for tags
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SDK_TAG: zoom-sdk-7.2.6
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the Zoom Meeting SDK
+        run: |
+          gh release download $env:SDK_TAG -R $env:GITHUB_REPOSITORY -p 'zoom-sdk-*.zip' -D $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\zoom-sdk-*.zip" | Select-Object -First 1
+          Expand-Archive $zip.FullName "$env:RUNNER_TEMP\zoom-sdk"
+          if (-not (Test-Path "$env:RUNNER_TEMP\zoom-sdk\lib\sdk.lib")) { throw "sdk.lib missing from $($zip.Name)" }
+
+      - name: Version
+        id: version
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $v = $env:GITHUB_REF_NAME -replace '^v', ''
+            if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Tag $env:GITHUB_REF_NAME must look like v1.2.3" }
+            $name = "SimpleSpeakerFeed-$v-win-x64"
+          } else {
+            $v = '1.0.0'
+            $name = "SimpleSpeakerFeed-$($env:GITHUB_SHA.Substring(0,7))-win-x64"
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - name: Build and test
+        run: |
+          # No -G: CMake picks the newest Visual Studio on the runner.
+          cmake -S . -B build -A x64 "-DZOOM_SDK_DIR=$env:RUNNER_TEMP\zoom-sdk" "-DAPP_VERSION=${{ steps.version.outputs.version }}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\build\Release\SimpleSpeakerFeed.exe --help
+          if ($LASTEXITCODE) { throw "--help exited with $LASTEXITCODE" }
+
+      - name: Package
+        run: |
+          $pkg = "$env:RUNNER_TEMP\pkg\${{ steps.version.outputs.name }}"
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          Copy-Item build\Release\* $pkg -Recurse
+          # Build leftovers that users don't need.
+          Remove-Item "$pkg\unit_tests.exe", "$pkg\*.pdb", "$pkg\*.lib", "$pkg\*.exp", "$pkg\*.ilk" -ErrorAction SilentlyContinue
+          # The exe and Zoom's DLLs need the Visual C++ runtime: ship it next to the exe (app-local),
+          # so PCs without the VC++ Redistributable still start the app.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw "Visual C++ runtime not found under $vs" }
+          Copy-Item "$crt\*.dll" $pkg
+          Copy-Item LICENSE, README.md $pkg
+          if (Test-Path "$env:RUNNER_TEMP\zoom-sdk\OSS-LICENSE.pdf") {
+            Copy-Item "$env:RUNNER_TEMP\zoom-sdk\OSS-LICENSE.pdf" "$pkg\ZOOM-SDK-OSS-LICENSE.pdf"
+          }
+          if (Test-Path "$pkg\.env") { throw ".env must never be packaged" }
+          Compress-Archive $pkg "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.version.outputs.name }}
+          path: ${{ runner.temp }}\pkg
+          retention-days: 14
+
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        run: |
+          $notes = @'
+          Unzip anywhere and run **SimpleSpeakerFeed.exe**.
+
+          You also need:
+          - your own Zoom Marketplace General App with Meeting SDK turned on: copy `.env.example` to `.env` next to the exe and paste its Client ID and Client Secret
+          - the [NDI Runtime 6.3+](https://github.com/DistroAV/DistroAV/wiki/1.-Installation#required---ndi-runtime), and OBS with DistroAV
+
+          The exe isn't code-signed yet, so Windows SmartScreen may warn the first time: **More info → Run anyway**.
+          '@
+          gh release create $env:GITHUB_REF_NAME "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}.zip" `
+            -R $env:GITHUB_REPOSITORY --title "SimpleSpeaker Feed ${{ steps.version.outputs.version }}" `
+            --notes $notes --generate-notes --verify-tag --draft
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

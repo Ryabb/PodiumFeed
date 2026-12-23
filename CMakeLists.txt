@@ -8,6 +8,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # contains h\zoom_sdk.h, lib\sdk.lib and bin\sdk.dll (usually ...\x64).
 set(ZOOM_SDK_DIR "${CMAKE_SOURCE_DIR}/third_party/zoom-sdk" CACHE PATH "Zoom Meeting SDK (x64 folder)")
 
+# Version in the exe's file properties. The release workflow passes the tag (v1.2.3 -> 1.2.3).
+set(APP_VERSION "1.0.0" CACHE STRING "App version, X.Y.Z")
+if(NOT APP_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
+    message(FATAL_ERROR "APP_VERSION must look like 1.2.3 (got '${APP_VERSION}').")
+endif()
+set(APP_VERSION_MAJOR ${CMAKE_MATCH_1})
+set(APP_VERSION_MINOR ${CMAKE_MATCH_2})
+set(APP_VERSION_PATCH ${CMAKE_MATCH_3})
+configure_file(res/version.h.in "${CMAKE_BINARY_DIR}/generated/version.h" @ONLY)
+
 # ---- Core logic (no Zoom / NDI), unit-tested on any OS -----------------------
 add_library(speaker_core STATIC
     src/audio_levels.cpp
@@ -48,7 +58,7 @@ if(WIN32)
     endif()
     # res/app.rc: the exe/window icon and the tray icons.
     target_sources(SimpleSpeakerFeed PRIVATE src/zoom_bot.cpp src/tray.cpp src/ui_gfx.cpp res/app.rc)
-    target_include_directories(SimpleSpeakerFeed PRIVATE "${ZOOM_SDK_DIR}/h" res)
+    target_include_directories(SimpleSpeakerFeed PRIVATE "${ZOOM_SDK_DIR}/h" res "${CMAKE_BINARY_DIR}/generated")
     target_compile_definitions(SimpleSpeakerFeed PRIVATE WIN32 UNICODE _UNICODE)
     target_link_libraries(SimpleSpeakerFeed PRIVATE "${ZOOM_SDK_DIR}/lib/sdk.lib"
         d2d1 dwrite dwmapi uxtheme comctl32 comdlg32 shell32)

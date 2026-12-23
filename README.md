@@ -8,6 +8,7 @@
   <img alt="NDI" src="https://img.shields.io/badge/NDI-6.3%2B-6A1B9A?style=flat-square">
   <img alt="OBS" src="https://img.shields.io/badge/OBS-DistroAV-302E31?style=flat-square&logo=obsstudio&logoColor=white">
   <img alt="Language" src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus">
+  <a href="https://github.com/Ryabb/SimpleSpeakerFeed/actions/workflows/build.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/Ryabb/SimpleSpeakerFeed/build.yml?branch=main&style=flat-square&label=build"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3DA639?style=flat-square"></a>
 </p>
 
@@ -98,7 +99,7 @@ flowchart LR
 | **Zoom** | A Zoom Marketplace *General App* with **Meeting SDK** turned on. Meetings must be hosted on the same Zoom account as the app. |
 | **NDI** | [NDI Runtime 6.3+](https://github.com/DistroAV/DistroAV/wiki/1.-Installation#required---ndi-runtime) |
 | **OBS** | OBS Studio with the [DistroAV](https://github.com/DistroAV/DistroAV) plugin |
-| **Build tools** | Git, CMake, Visual Studio 2022 Build Tools (C++), Zoom Meeting SDK for Windows 7.2.6 |
+| **Build tools** | Only to build it yourself: Git, CMake, Visual Studio 2022 Build Tools (C++), Zoom Meeting SDK for Windows 7.2.6 |
 
 ## Installation
 
@@ -107,28 +108,34 @@ flowchart LR
 1. Go to <https://marketplace.zoom.us> → **Develop → Build App → General App**.
 2. Under **Features → Embed**, turn on **Meeting SDK**.
 3. Copy the **Client ID** and **Client Secret** (Development credentials are fine for your own meetings).
-4. On the same page, download the **Meeting SDK for Windows** and unzip it so this file exists:
-   `C:\sdk\zoom-sdk\x64\h\zoom_sdk.h`
+   Each install uses its own Zoom app: the download doesn't include any credentials.
 
 Then turn on recording permissions (the app receives video through Zoom's local-recording permission).
 In zoom.us → **Settings → Recording**, turn on **Local recording** and
 **Hosts can give participants the permission to record locally**.
 
-### 2. Install the prerequisites
+### 2. Install OBS and NDI
 
 ```powershell
-winget install -e --id Git.Git
-winget install -e --id Kitware.CMake
-winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 winget install -e --id OBSProject.OBSStudio
 winget install -e --id DistroAV.DistroAV
 ```
 
 Then install the **NDI Runtime 6.3+** ([download](https://github.com/DistroAV/DistroAV/wiki/1.-Installation#required---ndi-runtime)). DistroAV needs it too.
 
-### 3. Build
+### 3. Get the app
+
+**Download (easiest):** get `SimpleSpeakerFeed-<version>-win-x64.zip` from
+[Releases](https://github.com/Ryabb/SimpleSpeakerFeed/releases/latest) and unzip it, e.g. to `C:\SimpleSpeakerFeed`.
+The exe isn't code-signed yet, so SmartScreen may warn the first time: **More info → Run anyway**.
+
+**Or build it yourself:** download the **Meeting SDK for Windows** from your Zoom app's Embed page and
+unzip it so `C:\sdk\zoom-sdk\x64\h\zoom_sdk.h` exists, then:
 
 ```powershell
+winget install -e --id Git.Git
+winget install -e --id Kitware.CMake
+winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 git clone https://github.com/Ryabb/SimpleSpeakerFeed.git
 cd SimpleSpeakerFeed
 .\scripts\build.ps1                       # or: .\scripts\build.ps1 -ZoomSdk D:\path\to\x64
@@ -138,9 +145,11 @@ The script builds the app to `build\Release\` and runs the unit tests.
 
 ### 4. Configure
 
+In the app folder (the unzipped release, or `build\Release`):
+
 ```powershell
-copy .env.example build\Release\.env
-notepad build\Release\.env               # paste the Client ID and Client Secret
+copy .env.example .env
+notepad .env                              # paste the Client ID and Client Secret
 ```
 
 Keep `.env` next to `SimpleSpeakerFeed.exe`. It holds your Zoom credentials, so never commit it.
@@ -166,7 +175,7 @@ When Zoom asks, the host must **allow recording** for *SimpleSpeaker Feed* (or m
 ### Command line
 
 ```powershell
-cd build\Release
+cd C:\SimpleSpeakerFeed                   # the app folder
 .\SimpleSpeakerFeed.exe --test-pattern       # colour bars + tone
 .\SimpleSpeakerFeed.exe 12345678901 passcode # join a meeting; Ctrl+C to leave
 .\SimpleSpeakerFeed.exe --help
@@ -218,7 +227,7 @@ All settings live in `.env` next to the exe. See [`.env.example`](.env.example) 
 | `ZOOM_ZAK` | | Only if meetings require signed-in users |
 | `ZOOM_OBF_TOKEN` | | Only for meetings hosted on another Zoom account |
 
-Logs are written to `build\Release\logs\SimpleSpeakerFeed.log`.
+Logs are written to `logs\SimpleSpeakerFeed.log` in the app folder.
 
 ## Troubleshooting
 
@@ -242,7 +251,8 @@ MIT. See [LICENSE](LICENSE).
 
 The NDI headers in `third_party/ndi` are covered by the MIT notice in each file and the
 [NDI SDK License Agreement](third_party/ndi/NDI%20SDK%20License%20Agreement.pdf). The Zoom Meeting SDK
-is not included; download it from Zoom under Zoom's terms.
+is not in this repository; download it from Zoom under Zoom's terms. Release zips include the SDK's
+runtime files (and its open-source notices) as part of the app, plus the Microsoft Visual C++ runtime.
 
 <sub>NDI® is a registered trademark of Vizrt NDI AB. Zoom is a trademark of Zoom Communications, Inc.
 SimpleSpeaker Feed is not affiliated with or endorsed by either.</sub>
