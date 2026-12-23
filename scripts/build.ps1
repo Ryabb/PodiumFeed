@@ -1,4 +1,4 @@
-# Builds PodiumFeed on Windows and runs the unit tests.
+# Builds SimpleSpeakerFeed on Windows and runs the unit tests.
 #   .\scripts\build.ps1                               (SDK in C:\sdk\zoom-sdk\x64)
 #   .\scripts\build.ps1 -ZoomSdk D:\zoom\x64
 param(
@@ -20,4 +20,4 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $out = Join-Path (Get-Location) "build\$Config"
 if ((Test-Path .env) -and -not (Test-Path "$out\.env")) { Copy-Item .env "$out\.env" }
-Write-Host "`nBuilt: $out\PodiumFeed.exe"
+Write-Host "`nBuilt: $out\SimpleSpeakerFeed.exe"

@@ -113,7 +113,7 @@ std::wstring now_hms()
 
 // ---- ids, sizes ----------------------------------------------------------------
 
-constexpr const wchar_t *kAppTitle = L"Podium Feed";
+constexpr const wchar_t *kAppTitle = L"SimpleSpeaker Feed";
 constexpr const wchar_t *kVersion = L"1.0.0";
 constexpr UINT WM_APP_LINE = WM_APP + 1;   // lParam = new std::string (one output line of the bot)
 constexpr UINT WM_APP_EXIT = WM_APP + 2;   // wParam = bot exit code
@@ -396,8 +396,8 @@ void apply_theme()
 
 // ---- custom controls -------------------------------------------------------------
 
-constexpr const wchar_t *kCtlClass = L"PodiumFeed.Control";
-constexpr const wchar_t *kDropClass = L"PodiumFeed.DropList";
+constexpr const wchar_t *kCtlClass = L"SimpleSpeakerFeed.Control";
+constexpr const wchar_t *kDropClass = L"SimpleSpeakerFeed.DropList";
 
 void paint_toggle(gfx::Canvas &c, const ui::Palette &p, const Ctl &k, const Rect &r, bool enabled)
 {
@@ -2146,7 +2146,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-constexpr const wchar_t *kClass = L"PodiumFeed.Settings";
+constexpr const wchar_t *kClass = L"SimpleSpeakerFeed.Settings";
 
 // ---- development screenshots ------------------------------------------------------------
 // ZSN_UI_SHOTS=<folder>: shows each page and state in both themes with made-up
@@ -2228,7 +2228,7 @@ void demo_apply(const DemoStep &s, bool dark)
     g.end_text = st == "failed" ? L"Could not join: the meeting is on another Zoom account (code 63)" : L"";
     g.run_meeting = "81234567890";
     g.run_ndi = "ZOOM ACTIVE SPEAKER";
-    g.run_bot = "Podium Feed";
+    g.run_bot = "SimpleSpeaker Feed";
     g.started_at = GetTickCount64() - 2531000;
     g.live_since = g.started_at + 26000;
     g.meeting_code = st == "starting" ? "joining" : st == "waiting" ? "waiting_permission" : st == "test" ? "test" : "live";
@@ -2247,10 +2247,10 @@ void demo_apply(const DemoStep &s, bool dark)
     for (auto &e : ev) g.events.push_back({e[0], e[1]});
     if (ex == "log" && g.log_lines.empty()) {
         const wchar_t *lines[] = {
-            L"09:59:38.120 INFO  PodiumFeed 1.0.0 starting (meeting 81234567890)",
+            L"09:59:38.120 INFO  SimpleSpeakerFeed 1.0.0 starting (meeting 81234567890)",
             L"09:59:38.402 INFO  NDI source \"ZOOM ACTIVE SPEAKER\" ready (1280x720, audio on)",
             L"09:59:39.015 INFO  Zoom SDK signed in",
-            L"09:59:41.877 INFO  Joined the meeting as \"Podium Feed\"",
+            L"09:59:41.877 INFO  Joined the meeting as \"SimpleSpeaker Feed\"",
             L"09:59:42.010 INFO  Asking the host for permission to record",
             L"10:00:07.334 INFO  Recording permission OK: subscribing to video and audio",
             L"10:41:20.512 INFO  Showing Sam Lee (camera off: profile picture)",
@@ -2276,7 +2276,7 @@ void demo_shoot(const DemoStep &s, bool dark)
 {
     const std::wstring name = std::to_wstring(g.demo_step / 2 + 10) + L"-" + W(s.name) + (dark ? L"-dark" : L"-light");
     if (std::string(s.extra).compare(0, 4, "tray") == 0) {
-        HWND pop = FindWindowW(L"PodiumFeed.TrayStatus", nullptr);
+        HWND pop = FindWindowW(L"SimpleSpeakerFeed.TrayStatus", nullptr);
         RECT pr{};
         if (pop && SUCCEEDED(DwmGetWindowAttribute(pop, DWMWA_EXTENDED_FRAME_BOUNDS, &pr, sizeof pr)))
             save_bmp(g.demo_dir / (name + L".bmp"), pr);
@@ -2341,7 +2341,7 @@ int run_settings_window(const std::string &exe_dir_utf8)
     g.demo = GetEnvironmentVariableW(L"ZSN_UI_SHOTS", shots, MAX_PATH * 2) > 0;
 
     // Only one settings window: bring the open one to the front instead.
-    HANDLE one = g.demo ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\PodiumFeed.SettingsWindow");
+    HANDLE one = g.demo ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\SimpleSpeakerFeed.SettingsWindow");
     if (one && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (HWND other = FindWindowW(kClass, nullptr)) {
             ShowWindow(other, SW_RESTORE);
@@ -2362,7 +2362,7 @@ int run_settings_window(const std::string &exe_dir_utf8)
     InitCommonControlsEx(&icc);
     if (!gfx::init()) {
         MessageBoxW(nullptr, L"Direct2D isn't available on this PC, so the window can't be drawn.\r\n\r\n"
-                             L"Run PodiumFeed.exe <meeting id> [passcode] from a command prompt instead.",
+                             L"Run SimpleSpeakerFeed.exe <meeting id> [passcode] from a command prompt instead.",
                     kAppTitle, MB_OK | MB_ICONERROR);
         return 1;
     }

@@ -14,7 +14,7 @@ struct Config {
     std::string obf_token;          // ZOOM_OBF_TOKEN (optional, meetings on other accounts)
     std::string meeting_id;         // MEETING_ID: meeting the settings window joins (saved there)
     std::string meeting_passcode;   // MEETING_PASSCODE
-    std::string bot_name = "Podium Feed";
+    std::string bot_name = "SimpleSpeaker Feed";
     std::string ndi_name = "ZOOM ACTIVE SPEAKER";
     int resolution = 720;           // 360 / 720 / 1080
     int switch_delay_ms = 600;      // someone must be the loudest this long before we cut to them

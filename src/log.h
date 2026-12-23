@@ -1,5 +1,5 @@
 #pragma once
-// Tiny timestamped logger: console + logs/PodiumFeed.log next to the exe.
+// Tiny timestamped logger: console + logs/SimpleSpeakerFeed.log next to the exe.
 #include <string>
 
 namespace logx {

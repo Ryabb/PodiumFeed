@@ -22,8 +22,8 @@ namespace {
 
 constexpr UINT WM_TRAY = WM_APP + 40;   // the icon's callback message
 constexpr UINT kIconId = 1;
-constexpr const wchar_t *kPopupClass = L"PodiumFeed.TrayStatus";
-constexpr const wchar_t *kAppName = L"Podium Feed";
+constexpr const wchar_t *kPopupClass = L"SimpleSpeakerFeed.TrayStatus";
+constexpr const wchar_t *kAppName = L"SimpleSpeaker Feed";
 constexpr UINT_PTR kAlertTimer = 1;
 constexpr UINT kAlertMs = 15000;   // an error pop-up hides itself after this
 
@@ -322,7 +322,7 @@ LRESULT CALLBACK popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 void ensure_popup()
 {
     if (t.popup) return;
-    t.popup = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kPopupClass, L"Podium Feed status", WS_POPUP, 0,
+    t.popup = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kPopupClass, L"SimpleSpeaker Feed status", WS_POPUP, 0,
                               0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     apply_frame_colors();
 }
@@ -403,7 +403,7 @@ void show_menu(POINT where)
 {
     hide_popup();
     HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, CMD_OPEN, L"Open Podium Feed");
+    AppendMenuW(m, MF_STRING, CMD_OPEN, L"Open SimpleSpeaker Feed");
     AppendMenuW(m, MF_STRING | (t.view.running ? 0u : static_cast<UINT>(MF_GRAYED)), CMD_STOP,
                 t.view.test_run ? L"Stop the test pattern" : L"Stop (leave the meeting)");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
