@@ -1,6 +1,7 @@
 # Cloudflare Worker settings for `npx wrangler deploy` (run from this folder).
+# Matches the live service, https://sign-in.simplespeaker.workers.dev.
 # The Client Secret is NOT here: set it with `npx wrangler secret put ZOOM_CLIENT_SECRET`.
-name = "simplespeaker-feed-sign-in"
+name = "sign-in"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
@@ -10,5 +11,7 @@ workers_dev = true
 enabled = false
 
 [vars]
-ZOOM_CLIENT_ID = ""      # the Zoom app's Client ID (not secret)
+# The Zoom app's Client ID (not secret). Development ID until Zoom publishes the app;
+# then switch this and the secret to the Production pair.
+ZOOM_CLIENT_ID = "l7f_h54pRB2kh86owNubEA"
 REDIRECT_URI = "https://ryabb.github.io/simplespeaker-feed/callback/"
