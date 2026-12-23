@@ -16,6 +16,12 @@ endif()
 set(APP_VERSION_MAJOR ${CMAKE_MATCH_1})
 set(APP_VERSION_MINOR ${CMAKE_MATCH_2})
 set(APP_VERSION_PATCH ${CMAKE_MATCH_3})
+# "Sign in with Zoom" service (service/worker.js) built into the exe. Empty: installs need their
+# own Zoom app Client ID/Secret in .env (or SIGN_IN_SERVICE=https://... there).
+set(SIGN_IN_SERVICE_URL "" CACHE STRING "Sign-in service URL, e.g. https://name.example.workers.dev")
+if(SIGN_IN_SERVICE_URL AND NOT SIGN_IN_SERVICE_URL MATCHES "^https://[A-Za-z0-9.-]+/?$")
+    message(FATAL_ERROR "SIGN_IN_SERVICE_URL must look like https://name.example.workers.dev (got '${SIGN_IN_SERVICE_URL}').")
+endif()
 configure_file(res/app_version.h.in "${CMAKE_BINARY_DIR}/generated/app_version.h" @ONLY)
 
 # ---- Core logic (no Zoom / NDI), unit-tested on any OS -----------------------
@@ -30,7 +36,8 @@ add_library(speaker_core STATIC
     src/speaker_card.cpp
     src/speaker_director.cpp
     src/test_pattern.cpp
-    src/ui_model.cpp)
+    src/ui_model.cpp
+    src/user_auth.cpp)
 target_include_directories(speaker_core PUBLIC src)
 
 if(MSVC)
@@ -47,7 +54,7 @@ add_test(NAME unit_tests COMMAND unit_tests)
 
 # ---- The app ------------------------------------------------------------------
 add_executable(SimpleSpeakerFeed src/main.cpp src/ndi_sender.cpp src/chat_presenter.cpp src/settings_window.cpp)
-target_include_directories(SimpleSpeakerFeed PRIVATE third_party/ndi)
+target_include_directories(SimpleSpeakerFeed PRIVATE third_party/ndi "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(SimpleSpeakerFeed PRIVATE speaker_core)
 
 if(WIN32)
@@ -57,11 +64,11 @@ if(WIN32)
             "Pass -DZOOM_SDK_DIR=C:/sdk/zoom-sdk/x64 (the folder with h\\, lib\\ and bin\\).")
     endif()
     # res/app.rc: the exe/window icon and the tray icons.
-    target_sources(SimpleSpeakerFeed PRIVATE src/zoom_bot.cpp src/tray.cpp src/ui_gfx.cpp res/app.rc)
-    target_include_directories(SimpleSpeakerFeed PRIVATE "${ZOOM_SDK_DIR}/h" res "${CMAKE_BINARY_DIR}/generated")
+    target_sources(SimpleSpeakerFeed PRIVATE src/zoom_bot.cpp src/sign_in.cpp src/tray.cpp src/ui_gfx.cpp res/app.rc)
+    target_include_directories(SimpleSpeakerFeed PRIVATE "${ZOOM_SDK_DIR}/h" res)
     target_compile_definitions(SimpleSpeakerFeed PRIVATE WIN32 UNICODE _UNICODE)
     target_link_libraries(SimpleSpeakerFeed PRIVATE "${ZOOM_SDK_DIR}/lib/sdk.lib"
-        d2d1 dwrite dwmapi uxtheme comctl32 comdlg32 shell32)
+        d2d1 dwrite dwmapi uxtheme comctl32 comdlg32 shell32 winhttp ws2_32 crypt32 bcrypt)
 
     # The SDK's DLLs (and its sub-folders) must sit next to the exe.
     add_custom_command(TARGET SimpleSpeakerFeed POST_BUILD

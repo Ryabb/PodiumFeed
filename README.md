@@ -178,6 +178,8 @@ When Zoom asks, the host must **allow recording** for *SimpleSpeaker Feed* (or m
 cd C:\SimpleSpeakerFeed                   # the app folder
 .\SimpleSpeakerFeed.exe --test-pattern       # colour bars + tone
 .\SimpleSpeakerFeed.exe 12345678901 passcode # join a meeting; Ctrl+C to leave
+.\SimpleSpeakerFeed.exe --sign-in            # Sign in with Zoom (when there's no Client ID/Secret)
+.\SimpleSpeakerFeed.exe --sign-out
 .\SimpleSpeakerFeed.exe --help
 ```
 
@@ -204,7 +206,8 @@ All settings live in `.env` next to the exe. See [`.env.example`](.env.example) 
 
 | Setting | Default | Description |
 |---|---|---|
-| `ZOOM_SDK_CLIENT_ID`, `ZOOM_SDK_CLIENT_SECRET` | | Credentials from your Zoom Marketplace app (required) |
+| `ZOOM_SDK_CLIENT_ID`, `ZOOM_SDK_CLIENT_SECRET` | | Credentials from your Zoom Marketplace app. Leave empty to use **Sign in with Zoom** instead (builds with a sign-in service) |
+| `SIGN_IN_SERVICE` | built in | Another sign-in service (`https://...`, see [`service/`](service/)), or `off` |
 | `MEETING_ID`, `MEETING_PASSCODE` | | Meeting the settings window joins (saved by the window) |
 | `BOT_NAME` | `SimpleSpeaker Feed` | Name in the participant list |
 | `NDI_NAME` | `ZOOM ACTIVE SPEAKER` | Source name in OBS |

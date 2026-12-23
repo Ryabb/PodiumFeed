@@ -5,6 +5,7 @@
 #include "../src/config.h"
 #include "../src/idle_frame.h"
 #include "../src/jwt.h"
+#include "../src/user_auth.h"
 #include "../src/settings_form.h"
 #include "../src/speaker_card.h"
 #include "../src/speaker_director.h"
@@ -591,8 +592,75 @@ static void test_ui_model()
     CHECK(!c.apply({{"THEME", "purple"}}).empty() && c.theme == "dark");
 }
 
+static void test_user_auth()
+{
+    using namespace user_auth;
+    // RFC 7636 appendix B.
+    CHECK(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    CHECK(url_encode("a b&c=d/~") == "a%20b%26c%3Dd%2F~");
+
+    CHECK(normalize_service_url("https://ssf.example.workers.dev/") == "https://ssf.example.workers.dev");
+    CHECK(normalize_service_url(" https://ssf.example.workers.dev ") == "https://ssf.example.workers.dev");
+    CHECK(normalize_service_url("http://ssf.example.workers.dev").empty());   // https only
+    CHECK(normalize_service_url("http://127.0.0.1:8787") == "http://127.0.0.1:8787");
+    CHECK(normalize_service_url("https://x.dev/path").empty());
+    CHECK(normalize_service_url("https://user@x.dev").empty());
+    CHECK(normalize_service_url("off").empty() && normalize_service_url("").empty());
+
+    Url u;
+    CHECK(split_url("https://a.b.dev/v1/join?x=1#f", u) && u.https && u.host == "a.b.dev" && u.port == 443 &&
+          u.path == "/v1/join?x=1");
+    CHECK(split_url("http://127.0.0.1:8787", u) && !u.https && u.port == 8787 && u.path == "/");
+    CHECK(!split_url("ftp://a", u) && !split_url("https://:80/", u) && !split_url("https://a:99999/", u));
+
+    CHECK(login_url("https://s.dev", "CH", "st ate") == "https://s.dev/v1/login?state=st%20ate&code_challenge=CH");
+    CHECK(token_body("c+1", "v") == "code=c%2B1&code_verifier=v");
+    CHECK(join_body(12345678901ULL) == "meeting_number=12345678901");
+
+    std::string code;
+    const std::string st = "abcdefghijklmnop0123";
+    CHECK(check_callback("GET /callback?code=xy%2Dz&state=" + st + " HTTP/1.1", st, code) == Callback::Code &&
+          code == "xy-z");
+    CHECK(check_callback("GET /callback?code=xy&state=other HTTP/1.1", st, code) == Callback::BadState && code.empty());
+    CHECK(check_callback("GET /callback?error=access_denied&state=" + st + " HTTP/1.1", st, code) == Callback::Denied);
+    CHECK(check_callback("GET /callback?state=" + st + " HTTP/1.1", st, code) == Callback::Denied);
+    CHECK(check_callback("GET /favicon.ico HTTP/1.1", st, code) == Callback::Ignore);
+    CHECK(check_callback("POST /callback?code=x&state=" + st + " HTTP/1.1", st, code) == Callback::Ignore);
+    const std::string page = callback_page(false, "<b>Zoom</b> & co");
+    CHECK(page.find("&lt;b&gt;Zoom&lt;/b&gt; &amp; co") != std::string::npos && page.find("<b>Zoom") == std::string::npos);
+
+    Tokens t;
+    std::string msg;
+    CHECK(parse_token_reply(200, R"({"access_token":"A","refresh_token":"R","expires_in":3599,"scope":"x"})", t, msg) ==
+              Reply::Ok &&
+          t.access_token == "A" && t.refresh_token == "R" && t.expires_in == 3599);
+    CHECK(parse_token_reply(200, R"({"access_token":"A"})", t, msg) == Reply::Error);
+    CHECK(parse_token_reply(401, R"({"error":"signed_out","message":"Zoom says: Invalid Token!"})", t, msg) ==
+              Reply::SignedOut &&
+          msg == "Zoom says: Invalid Token!");
+    CHECK(parse_token_reply(502, "oops", t, msg) == Reply::Error && msg.find("502") != std::string::npos);
+    JoinTokens j;
+    CHECK(parse_join_reply(200, R"({"jwt":"J.W.T","jwt_expires_in":7170,"obf_token":"O"})", j, msg) == Reply::Ok &&
+          j.jwt == "J.W.T" && j.obf_token == "O" && j.jwt_expires_in == 7170);
+    CHECK(parse_join_reply(409, R"({"error":"obf_unavailable","message":"Zoom says: not in meeting"})", j, msg) ==
+              Reply::Wait &&
+          msg == "Zoom says: not in meeting");
+    CHECK(parse_join_reply(401, "{}", j, msg) == Reply::SignedOut && !msg.empty());
+    CHECK(parse_join_reply(503, R"({"message":"not configured"})", j, msg) == Reply::Error && msg == "not configured");
+
+    SavedUser s{"rt.1", "https://s.dev", 1700000000};
+    SavedUser back;
+    CHECK(parse(serialize(s), back) && back.refresh_token == "rt.1" && back.service == "https://s.dev" &&
+          back.saved_at == 1700000000);
+    CHECK(!parse("service=x\n", back));
+
+    Config c;
+    CHECK(c.apply({{"SIGN_IN_SERVICE", "off"}}).empty() && c.sign_in_service == "off");
+}
+
 int main()
 {
+    test_user_auth();
     test_settings_form();
     test_ui_model();
     test_sha_hmac_jwt();

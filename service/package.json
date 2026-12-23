@@ -1,0 +1,9 @@
+{
+  "name": "simplespeaker-feed-sign-in",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that signs SimpleSpeaker Feed users in to Zoom without shipping the Client Secret.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

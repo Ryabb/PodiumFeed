@@ -57,6 +57,8 @@ std::string sha256(const std::string &msg)
 } // namespace
 
 namespace jwt {
+std::string sha256_raw(const std::string &data) { return sha256(data); }
+
 std::string sha256_hex(const std::string &data)
 {
     const std::string d = sha256(data);

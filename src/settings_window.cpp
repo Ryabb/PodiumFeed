@@ -23,8 +23,10 @@ bool relaunch_without_console() { return false; }
 #else
 
 #include "app_resource.h"
+#include "app_version.h"
 #include "config.h"
 #include "settings_form.h"
+#include "sign_in.h"
 #include "tray.h"
 #include "ui_gfx.h"
 #include "ui_model.h"
@@ -37,6 +39,7 @@ bool relaunch_without_console() { return false; }
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cwchar>
 #include <deque>
@@ -114,9 +117,10 @@ std::wstring now_hms()
 // ---- ids, sizes ----------------------------------------------------------------
 
 constexpr const wchar_t *kAppTitle = L"SimpleSpeaker Feed";
-constexpr const wchar_t *kVersion = L"1.0.0";
+constexpr const wchar_t *kVersion = APP_VERSION_WSTR;
 constexpr UINT WM_APP_LINE = WM_APP + 1;   // lParam = new std::string (one output line of the bot)
 constexpr UINT WM_APP_EXIT = WM_APP + 2;   // wParam = bot exit code
+constexpr UINT WM_APP_SIGNIN = WM_APP + 3; // wParam = 1 if signed in, lParam = new std::string (error)
 constexpr UINT_PTR TIMER_KILL = 1, TIMER_SAVE = 2, TIMER_TICK = 3, TIMER_DEMO = 4;
 
 // Control ids stay stable: test scripts find the controls by them.
@@ -128,6 +132,7 @@ enum : int {
     ID_COPY_LOG,
     ID_OPEN_FOLDER,
     ID_LOG_EDIT,
+    ID_SIGN_IN,       // Sign in with Zoom / Sign out / Cancel
     ID_NAV = 300,       // + page
     ID_FIELD = 1000,    // + field index
     ID_EXTRA = 2000,    // + field index (Show passcode / Browse)
@@ -255,7 +260,7 @@ struct App {
     std::vector<std::unique_ptr<Ctl>> ctls;
     Ctl *nav[P_COUNT] = {};
     Ctl *btn_join = nullptr, *btn_test = nullptr, *btn_leave = nullptr, *link_logs = nullptr, *btn_log_open = nullptr,
-        *btn_log_copy = nullptr, *btn_folder = nullptr;
+        *btn_log_copy = nullptr, *btn_folder = nullptr, *btn_signin = nullptr;
     HFONT edit_font = nullptr, mono_font = nullptr;
     int edit_h = 18;
     HBRUSH br_field = nullptr, br_card = nullptr;
@@ -268,6 +273,12 @@ struct App {
 
     fs::path exe_dir, env_path;
     bool have_sdk_keys = false;
+    // "Sign in with Zoom" (used when .env has no Client ID/Secret).
+    std::string service;            // the sign-in service, "" = none in this copy
+    bool signed_in = false;
+    bool signing_in = false;        // the browser sign-in is running
+    std::atomic<bool> signin_cancel{false};
+    std::wstring signin_error;      // why the last sign-in didn't finish
     bool loading = false, dirty = false, closing = false;
     bool env_unreadable = false;   // the .env couldn't be read at start: never overwrite it
     std::wstring save_error;
@@ -292,6 +303,11 @@ struct App {
     int demo_step = 0;
 };
 App g;
+
+// Joining needs the .env Client ID/Secret, or a Zoom sign-in through the sign-in service.
+bool can_join() { return g.have_sdk_keys || (!g.service.empty() && g.signed_in); }
+// The Sign in button is offered when the sign-in service is what joining will use.
+bool signin_offered() { return !g.have_sdk_keys && !g.service.empty(); }
 
 int S(float v) { return static_cast<int>(v * g.dpi / 96.0f + 0.5f); }
 const ui::Palette &pal() { return ui::palette(g.dark); }
@@ -882,6 +898,8 @@ void load_form()
                        L", so nothing will be saved. Close the program that has it open, then reopen this window.";
     cfg.apply(parse_env(text));
     g.have_sdk_keys = !cfg.client_id.empty() && !cfg.client_secret.empty();
+    g.service = sign_in::service_url(cfg.sign_in_service);
+    g.signed_in = sign_in::is_signed_in(g.service);
     g.loading = true;
     const auto values = config_values(cfg);
     for (Field &f : g.fields) {
@@ -1002,13 +1020,24 @@ StatusCard status_card()
 {
     const ui::Palette &p = pal();
     if (g.end_code == "failed") return {glyph::Error, p.err_bg, p.err_fg, g.end_text, L"Check the settings, then join again."};
-    if (!g.have_sdk_keys)
+    if (signin_offered() && !g.signed_in) {
+        if (g.signing_in)
+            return {glyph::Key, p.wait_bg, p.wait_fg, L"Finish signing in in your browser",
+                    L"Zoom's sign-in page is open. Sign in there and click Allow, then come back here."};
+        if (!g.signin_error.empty())
+            return {glyph::Error, p.err_bg, p.err_fg, L"Sign-in didn't finish", g.signin_error};
+        return {glyph::Key, p.wait_bg, p.wait_fg, L"Sign in with Zoom",
+                L"The bot joins meetings on behalf of your Zoom user. You only sign in once on this PC. The test "
+                L"pattern works without it."};
+    }
+    if (!can_join())
         return {glyph::Warning, p.wait_bg, p.wait_fg, L"Zoom SDK key missing",
                 L"Add ZOOM_SDK_CLIENT_ID and ZOOM_SDK_CLIENT_SECRET to the .env file next to the program. The test "
                 L"pattern works without them."};
     if (!g.end_text.empty()) return {glyph::Check, p.badge, p.sub, g.end_text, L"Ready to join again."};
     return {glyph::Check, p.live_bg, p.live_fg, L"Ready to join",
-            L"Zoom SDK key found \x00B7 sends to OBS as " + W(value("NDI_NAME"))};
+            (g.have_sdk_keys ? L"Zoom SDK key found" : L"Signed in with Zoom") + std::wstring(L" \x00B7 sends to OBS as ") +
+                W(value("NDI_NAME"))};
 }
 
 struct HeroView {
@@ -1270,7 +1299,12 @@ void start(bool test)
                     MB_OK | MB_ICONERROR);
         return;
     }
-    if (!test && !g.have_sdk_keys) {
+    if (!test && !can_join() && signin_offered()) {
+        MessageBoxW(g.hwnd, L"Sign in with Zoom first: click Sign in with Zoom on the Meeting page.", kAppTitle,
+                    MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    if (!test && !can_join()) {
         MessageBoxW(g.hwnd,
                     L"The Zoom SDK key and secret are missing.\r\n\r\nAdd ZOOM_SDK_CLIENT_ID and ZOOM_SDK_CLIENT_SECRET "
                     L"to the .env file next to the program (see .env.example), then join again.",
@@ -1453,6 +1487,7 @@ void create_controls()
     g.btn_log_copy = make_button(ID_COPY_LOG, L"Copy", glyph::Copy, gfx::Btn::Secondary, Surface::Bg);
     g.btn_log_open = make_button(ID_LOGS, L"Open log folder", glyph::Folder, gfx::Btn::Secondary, Surface::Bg);
     g.btn_folder = make_button(ID_OPEN_FOLDER, L"Open folder", 0, gfx::Btn::Secondary, Surface::Card);
+    g.btn_signin = make_button(ID_SIGN_IN, L"Sign in with Zoom", 0, gfx::Btn::Primary, Surface::Card);
     g.log = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0,
                             10, 10, g.hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ID_LOG_EDIT)),
                             GetModuleHandleW(nullptr), nullptr);
@@ -1505,8 +1540,14 @@ void layout()
         if (f.row->page == g.page && !(g.page == P_MEETING && run)) rows.push_back(&f);
     for (Field &f : g.fields)
         if (std::find(rows.begin(), rows.end(), &f) == rows.end()) place_row(f, f.row_r, false);
-    for (Ctl *k : {g.btn_join, g.btn_test, g.btn_leave, g.link_logs, g.btn_log_copy, g.btn_log_open, g.btn_folder})
+    for (Ctl *k : {g.btn_join, g.btn_test, g.btn_leave, g.link_logs, g.btn_log_copy, g.btn_log_open, g.btn_folder,
+                   g.btn_signin})
         put(k, false);
+    // Sign in with Zoom / Sign out / Cancel, depending on the state.
+    g.btn_signin->text = g.signing_in ? L"Cancel" : g.signed_in ? L"Sign out" : L"Sign in with Zoom";
+    g.btn_signin->style = g.signing_in || g.signed_in ? gfx::Btn::Secondary : gfx::Btn::Primary;
+    // One blue button at a time: Join meeting waits until the sign-in is done.
+    g.btn_join->style = signin_offered() && !g.signed_in ? gfx::Btn::Secondary : gfx::Btn::Primary;
     put(g.log, false);
 
     float top = kCY;
@@ -1518,10 +1559,12 @@ void layout()
     case P_MEETING:
         if (!run) {
             const StatusCard s = status_card();
-            const float tw = kCW - 90;
+            const bool btn = signin_offered() && !g.signed_in;
+            const float tw = kCW - 90 - (btn ? 184 : 0);
             const float th = gfx::text_height(s.title, gfx::ts(16, 600), tw), sh = gfx::text_height(s.sub, gfx::ts(12), tw);
             const float h = std::max(76.0f, th + sh + 34);
             G.status = xywh(kCX, top, kCW, h);
+            if (btn) put(g.btn_signin, true, xywh(kCR - 20 - 168, top + (h - 34) / 2, 168, 34));
             top += h + 12;
             const float bottom = place_rows(top);
             G.foot = xywh(kCX, bottom, kCW, 64);
@@ -1566,6 +1609,8 @@ void layout()
         G.file_row = xywh(kCX, t2 + kRowH, kCW, kRowH);
         G.card = D2D1::RectF(kCX, top, kCR, G.file_row.bottom);
         put(g.btn_folder, true, xywh(kCR - 16 - 130, G.file_row.top + (kRowH - kBoxH) / 2, 130, kBoxH));
+        if (signin_offered() && !g.running)
+            put(g.btn_signin, true, xywh(kCR - 16 - 168, G.sdk_row.top + (kRowH - kBoxH) / 2, 168, kBoxH));
         G.note = xywh(kCX + 2, G.card.bottom + 10, kCW, 20);
         break;
     }
@@ -1669,7 +1714,7 @@ void paint_status_card(gfx::Canvas &c, const ui::Palette &p)
     const float cy = r.top + gfx::height(r) / 2;
     c.circle(r.left + 38, cy, 20, s.bg);
     c.icon(s.icon, xywh(r.left + 18, cy - 20, 40, 40), 16, s.fg);
-    const float tx = r.left + 72, tw = kCW - 90;
+    const float tx = r.left + 72, tw = kCW - 90 - (signin_offered() && !g.signed_in ? 184 : 0);
     gfx::TextStyle t1 = gfx::ts(16, 600), t2 = gfx::ts(12);
     t1.wrap = t2.wrap = true;
     t1.vcenter = t2.vcenter = false;
@@ -1792,8 +1837,21 @@ void paint_about_page(gfx::Canvas &c, const ui::Palette &p)
     card(c, p, G.card);
     paint_rows(c, p);
     for (const Rect *rr : {&G.sdk_row, &G.file_row}) c.fill(xywh(rr->left + 1, rr->top, kCW - 2, 1), p.divider);
-    // Zoom SDK key (read-only).
     const Rect &s = G.sdk_row;
+    if (signin_offered()) {   // Zoom account (Sign in with Zoom)
+        c.icon(glyph::Key, xywh(s.left + 18, s.top, 20, kRowH), 16, p.text);
+        c.text(L"Zoom account", xywh(s.left + 56, s.top + 12, 300, 20), gfx::ts(14), p.text);
+        const std::wstring sub = g.signing_in  ? L"Finish signing in in your browser"
+                                 : g.signed_in ? L"Signed in with Zoom on this PC"
+                                               : L"Not signed in";
+        c.text(sub, xywh(s.left + 56, s.top + 32, kCW - 56 - 200, 18), gfx::ts(12), p.sub);
+        if (g.running) {   // (the button is hidden while the bot runs)
+            const std::wstring st = g.signed_in ? L"Signed in" : L"Not signed in";
+            const float sw = gfx::text_width(st, gfx::ts(14, 600));
+            c.text(st, xywh(s.right - 16 - sw, s.top, sw + 2, kRowH), gfx::ts(14, 600), p.text);
+        }
+    } else {
+    // Zoom SDK key (read-only).
     c.icon(glyph::Permissions, xywh(s.left + 18, s.top, 20, kRowH), 16, p.text);
     c.text(L"Zoom SDK key", xywh(s.left + 56, s.top + 12, 300, 20), gfx::ts(14), p.text);
     c.text(L"ZOOM_SDK_CLIENT_ID and ZOOM_SDK_CLIENT_SECRET stay in .env", xywh(s.left + 56, s.top + 32, 380, 18),
@@ -1803,6 +1861,7 @@ void paint_about_page(gfx::Canvas &c, const ui::Palette &p)
     const float sw = gfx::text_width(st, gfx::ts(14, 600));
     c.text(st, xywh(s.right - 16 - sw, s.top, sw + 2, kRowH), gfx::ts(14, 600), p.text);
     c.icon(g.have_sdk_keys ? glyph::Check : glyph::Warning, xywh(s.right - 16 - sw - 24, s.top, 18, kRowH), 13, sc);
+    }
     // Settings file.
     const Rect &fr = G.file_row;
     c.icon(glyph::Document, xywh(fr.left + 18, fr.top, 20, kRowH), 16, p.text);
@@ -1902,6 +1961,61 @@ void copy_log()
     CloseClipboard();
 }
 
+void signin_changed()
+{
+    sync_tray();
+    layout();
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+// Sign in with Zoom (in the browser, on a helper thread) / Cancel / Sign out.
+void sign_in_click()
+{
+    if (g.demo) return;
+    if (g.signing_in) {
+        g.signin_cancel = true;   // the thread notices within a quarter second
+        return;
+    }
+    if (g.signed_in) {
+        if (MessageBoxW(g.hwnd,
+                        L"Sign out of Zoom on this PC?\r\n\r\nYou'll need to sign in again to join meetings. To also "
+                        L"remove the app from your Zoom account: Zoom App Marketplace \x203A Manage \x203A Added Apps.",
+                        kAppTitle, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+            return;
+        sign_in::forget();
+        g.signed_in = sign_in::is_signed_in(g.service);
+        g.signin_error.clear();
+        signin_changed();
+        return;
+    }
+    g.signing_in = true;
+    g.signin_cancel = false;
+    g.signin_error.clear();
+    signin_changed();
+    const std::string service = g.service;
+    const HWND hwnd = g.hwnd;
+    std::thread([service, hwnd] {
+        sign_in::Options opt;
+        opt.cancel = &g.signin_cancel;
+        std::string err;
+        const bool ok = sign_in::sign_in(service, opt, err);
+        auto *msg = new std::string(err);
+        if (!PostMessageW(hwnd, WM_APP_SIGNIN, ok ? 1 : 0, reinterpret_cast<LPARAM>(msg))) delete msg;   // window gone
+    }).detach();
+}
+
+void on_signin_done(bool ok, const std::string &err)
+{
+    g.signing_in = false;
+    g.signed_in = sign_in::is_signed_in(g.service);
+    g.signin_error = ok || g.signin_cancel ? std::wstring() : W(err);
+    signin_changed();
+    if (ok) {   // back from the browser
+        ShowWindow(g.hwnd, SW_SHOWNORMAL);
+        SetForegroundWindow(g.hwnd);
+    }
+}
+
 void click(Ctl &k)
 {
     switch (k.kind) {
@@ -1940,6 +2054,7 @@ void click(Ctl &k)
     case ID_LOGS: open_folder(g.exe_dir / "logs"); break;
     case ID_COPY_LOG: copy_log(); break;
     case ID_OPEN_FOLDER: open_folder(g.env_path.parent_path()); break;
+    case ID_SIGN_IN: sign_in_click(); break;
     default: break;
     }
 }
@@ -2073,6 +2188,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_APP_EXIT: on_bot_exit(static_cast<DWORD>(wp)); return 0;
+    case WM_APP_SIGNIN: {
+        std::unique_ptr<std::string> err(reinterpret_cast<std::string *>(lp));
+        if (!g.closing) on_signin_done(wp != 0, *err);
+        return 0;
+    }
     case WM_NEXTDLGCTL: {   // Tab out of the multi-line log box
         HWND to = LOWORD(lp) ? reinterpret_cast<HWND>(wp) : GetNextDlgTabItem(hwnd, GetFocus(), wp != 0);
         if (to) SetFocus(to);
@@ -2138,6 +2258,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        g.signin_cancel = true;   // a sign-in still open in the browser is abandoned
         tray::destroy();
         PostQuitMessage(0);
         return 0;
@@ -2202,6 +2323,9 @@ const DemoStep kDemo[] = {
     {"chat", P_CHAT, "idle", "chat"},               {"log", P_LOG, "live", "log"},
     {"about", P_ABOUT, "idle", ""},                 {"tray-live", P_MEETING, "live", "tray"},
     {"tray-idle", P_MEETING, "idle", "tray"},       {"tray-error", P_MEETING, "failed", "trayerr"},
+    {"meeting-signin", P_MEETING, "signin", ""},    {"meeting-signin-wait", P_MEETING, "signing", ""},
+    {"meeting-signedin", P_MEETING, "signedin", ""}, {"about-signin", P_ABOUT, "signin", ""},
+    {"about-signedin", P_ABOUT, "signedin", ""},    {"meeting-waiting-user", P_MEETING, "waituser", ""},
 };
 constexpr int kDemoCount = static_cast<int>(sizeof kDemo / sizeof kDemo[0]);
 
@@ -2220,8 +2344,14 @@ void demo_apply(const DemoStep &s, bool dark)
     set_value(*field("THEME"), dark ? "dark" : "light");
     g.loading = false;
 
-    g.have_sdk_keys = st != "nokeys";
-    g.running = !(st == "idle" || st == "failed" || st == "nokeys");
+    const bool account = st == "signin" || st == "signing" || st == "signedin" || st == "waituser";
+    g.have_sdk_keys = st != "nokeys" && !account;
+    g.service = account ? "https://sign-in.example.workers.dev" : "";
+    g.signed_in = st == "signedin" || st == "waituser";
+    g.signing_in = st == "signing";
+    g.signin_error.clear();
+    g.running = !(st == "idle" || st == "failed" || st == "nokeys" || st == "signin" || st == "signing" ||
+                  st == "signedin");
     g.test_run = st == "test";
     g.stopping = false;
     g.end_code = st == "failed" ? "failed" : "";
@@ -2231,9 +2361,14 @@ void demo_apply(const DemoStep &s, bool dark)
     g.run_bot = "SimpleSpeaker Feed";
     g.started_at = GetTickCount64() - 2531000;
     g.live_since = g.started_at + 26000;
-    g.meeting_code = st == "starting" ? "joining" : st == "waiting" ? "waiting_permission" : st == "test" ? "test" : "live";
-    g.meeting_text = st == "starting"  ? "Joining meeting 812 3456 7890..."
-                     : st == "waiting" ? "Waiting for the host to allow recording"
+    g.meeting_code = st == "starting"   ? "joining"
+                     : st == "waiting"  ? "waiting_permission"
+                     : st == "waituser" ? "waiting_user"
+                     : st == "test"     ? "test"
+                                        : "live";
+    g.meeting_text = st == "starting"   ? "Joining meeting 812 3456 7890..."
+                     : st == "waiting"  ? "Waiting for the host to allow recording"
+                     : st == "waituser" ? "Waiting for you to join the meeting in Zoom"
                                        : "In meeting 812 3456 7890";
     g.speaker_code = st == "card" ? "card" : st == "nobody" ? "hold" : st == "test" ? "test" : "video";
     g.speaker_text = st == "card" ? "Sam Lee" : st == "nobody" ? "Keeping the last picture" : "Jane Doe";

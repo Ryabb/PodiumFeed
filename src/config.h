@@ -12,6 +12,9 @@ struct Config {
     std::string client_secret;      // ZOOM_SDK_CLIENT_SECRET
     std::string zak;                // ZOOM_ZAK (optional)
     std::string obf_token;          // ZOOM_OBF_TOKEN (optional, meetings on other accounts)
+    // SIGN_IN_SERVICE: the "Sign in with Zoom" service, used when there's no Client ID/Secret.
+    // Empty = the one built into the exe (if any); "off" = never use one.
+    std::string sign_in_service;
     std::string meeting_id;         // MEETING_ID: meeting the settings window joins (saved there)
     std::string meeting_passcode;   // MEETING_PASSCODE
     std::string bot_name = "SimpleSpeaker Feed";

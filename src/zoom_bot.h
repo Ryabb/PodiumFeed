@@ -11,6 +11,7 @@
 #include "config.h"
 #include "idle_frame.h"
 #include "ndi_sender.h"
+#include "sign_in.h"
 #include "speaker_card.h"
 #include "speaker_director.h"
 #include "zoom_sdk_includes.h"
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -35,6 +37,9 @@ public:
     ZoomBot(const Config &cfg, NdiSender &ndi, NdiSender *chat_ndi = nullptr);
     ~ZoomBot() override;
 
+    // Get the Meeting SDK JWT and the on-behalf token from the sign-in service (signed-in
+    // Zoom user) instead of making the JWT from the .env Client ID/Secret. Call before start().
+    void use_sign_in(std::shared_ptr<sign_in::Client> client) { m_signin = std::move(client); }
     // Init the SDK and authenticate; joining starts automatically after auth.
     bool start(const std::string &meeting_id, const std::string &passcode, std::string &error);
     // Call often (every ~15 ms) from the main thread, which also pumps Windows messages.
@@ -129,6 +134,30 @@ private:
     uint32_t m_status_id = 0;
     const BgraImage &card_for(uint32_t user_id, int64_t now_ms);
     void finish(int code);
+
+    // Credentials from the sign-in service (use_sign_in). One request at a time runs on its
+    // own thread; tick() picks up the answer.
+    enum class FetchFor { None, Auth, Join, Renew };
+    struct Fetch {
+        std::mutex m;
+        bool done = false;
+        user_auth::Reply reply = user_auth::Reply::Error;
+        user_auth::JoinTokens tokens;
+        std::string message;
+    };
+    void signin_tick(int64_t now_ms);
+    void signin_answer(const Fetch &f, int64_t now_ms);
+    void fetch_later(FetchFor what, int64_t at_ms);
+    void wait_for_user(FetchFor what, int64_t now_ms);   // retry, backing off; gives up after 30 min
+    std::shared_ptr<sign_in::Client> m_signin;
+    std::shared_ptr<Fetch> m_fetch;      // the request in flight, or null
+    FetchFor m_fetch_for = FetchFor::None;
+    int64_t m_fetch_at_ms = 0;
+    std::string m_signin_note;           // last wait/error message logged (logged once)
+    int m_obf_retries = 0;
+    int64_t m_wait_since_ms = 0;         // waiting for the signed-in user to join (0 = not)
+    int64_t m_error_since_ms = 0;        // the service has been failing since (0 = fine)
+    int m_error_count = 0;
 
     // Chat pop-ups.
     struct ChatEvent {

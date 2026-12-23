@@ -1,4 +1,8 @@
-// Version info for res/app.rc. CMake writes the real file to <build>/generated/app_version.h
-// from APP_VERSION (cmake -DAPP_VERSION=1.2.3); the release workflow passes the tag's version.
+// Build settings for the app and res/app.rc. CMake writes the real file to
+// <build>/generated/app_version.h:
+//   -DAPP_VERSION=1.2.3          the release workflow passes the tag's version
+//   -DSIGN_IN_SERVICE_URL=https://...  the "Sign in with Zoom" service built into the exe
 #define APP_VERSION_NUM @APP_VERSION_MAJOR@,@APP_VERSION_MINOR@,@APP_VERSION_PATCH@,0
 #define APP_VERSION_STR "@APP_VERSION@"
+#define APP_VERSION_WSTR L"@APP_VERSION@"
+#define APP_SIGN_IN_SERVICE "@SIGN_IN_SERVICE_URL@"

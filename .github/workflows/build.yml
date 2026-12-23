@@ -7,7 +7,9 @@
 # holding h/, lib/, bin/) and decrypts it with the repo secret ZOOM_SDK_KEY (hex key).
 # Drafts and secrets aren't visible to forks, so fork pull requests only run the unit tests.
 #
-# No Zoom credentials are used or built in: every install brings its own Client ID/Secret in .env.
+# No Zoom credentials are built in. The exe gets the "Sign in with Zoom" service address from the
+# repo variable SIGN_IN_SERVICE_URL (Settings > Secrets and variables > Actions > Variables); without
+# it, installs need their own Zoom app Client ID/Secret in .env.
 
 name: Build
 
@@ -37,6 +39,8 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target unit_tests
           ctest --test-dir build --output-on-failure
+      - name: Sign-in service tests
+        run: node --test service/test/*.test.mjs
 
   windows:
     needs: unit-tests
@@ -99,7 +103,8 @@ jobs:
       - name: Build and test
         run: |
           # No -G: CMake picks the newest Visual Studio on the runner (the code builds with VS 2022 too).
-          cmake -S . -B build -A x64 "-DZOOM_SDK_DIR=$env:RUNNER_TEMP\zoom-sdk" "-DAPP_VERSION=${{ steps.version.outputs.version }}"
+          cmake -S . -B build -A x64 "-DZOOM_SDK_DIR=$env:RUNNER_TEMP\zoom-sdk" "-DAPP_VERSION=${{ steps.version.outputs.version }}" `
+            "-DSIGN_IN_SERVICE_URL=${{ vars.SIGN_IN_SERVICE_URL }}"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build --config Release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -107,6 +112,57 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\build\Release\SimpleSpeakerFeed.exe --help
           if ($LASTEXITCODE) { throw "--help exited with $LASTEXITCODE" }
+
+      - name: Sign-in test (fake Zoom on this runner)
+        run: |
+          # The real WinHTTP / local callback / DPAPI code against service/worker.js and a fake Zoom.
+          $svc = Start-Process node -ArgumentList 'service/test/e2e-server.mjs' -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\svc.log" -RedirectStandardError "$env:RUNNER_TEMP\svc.err"
+          $t = 0
+          while (-not (Select-String -Path "$env:RUNNER_TEMP\svc.log" -Pattern '^READY' -Quiet -ErrorAction SilentlyContinue)) {
+            if (++$t -gt 40) { Get-Content "$env:RUNNER_TEMP\svc.err" -ErrorAction SilentlyContinue; throw "service didn't start" }
+            Start-Sleep -Milliseconds 250
+          }
+          $dir = "$env:RUNNER_TEMP\e2e"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item build\Release\* $dir -Recurse
+          Set-Content "$dir\.env" "SIGN_IN_SERVICE=http://127.0.0.1:8787"
+          $exe = "$dir\SimpleSpeakerFeed.exe"
+          $log = "$dir\logs\SimpleSpeakerFeed.log"
+          $dat = "$env:LOCALAPPDATA\SimpleSpeaker Feed\zoom-sign-in.dat"
+          Remove-Item $dat -ErrorAction SilentlyContinue
+
+          $p = Start-Process $exe -ArgumentList '--sign-in', '--no-browser' -PassThru -NoNewWindow `
+            -RedirectStandardOutput "$env:RUNNER_TEMP\signin.out"
+          $url = $null
+          for ($i = 0; $i -lt 40 -and -not $url; $i++) {
+            Start-Sleep -Milliseconds 250
+            $m = Select-String -Path $log -Pattern 'Open this link in a browser on this PC: (\S+)' -ErrorAction SilentlyContinue
+            if ($m) { $url = $m.Matches[0].Groups[1].Value }
+          }
+          if (-not $url) { throw "no sign-in link in the log" }
+          # The "browser": service -> fake Zoom -> the app's callback port.
+          $page = Invoke-WebRequest $url -MaximumRedirection 5
+          if ($page.Content -notmatch 'Signed in') { throw "callback page: $($page.Content)" }
+          $p.WaitForExit(15000) | Out-Null
+          if ($p.ExitCode -ne 0) { Get-Content $log; throw "--sign-in exited with $($p.ExitCode)" }
+          if (-not (Test-Path $dat)) { throw "sign-in not saved" }
+          if (Select-String -Path $dat -Pattern 'refresh_token' -Quiet) { throw "sign-in saved unencrypted" }
+
+          # Twice: the first run's refresh replaces the saved refresh token, the second must use the new one.
+          # (The fake Zoom says "not in the meeting" once, so the first run also retries.)
+          foreach ($run in 1, 2) {
+            & $exe --check-sign-in 81234567890
+            if ($LASTEXITCODE) { Get-Content $log; throw "--check-sign-in run $run exited with $LASTEXITCODE" }
+          }
+          & $exe --sign-out
+          if (Test-Path $dat) { throw "--sign-out left the sign-in" }
+          & $exe --check-sign-in 81234567890
+          if ($LASTEXITCODE -ne 1) { throw "--check-sign-in after sign-out should fail" }
+          Get-Content $log
+          Stop-Process $svc -ErrorAction SilentlyContinue
+          Remove-Item $dir -Recurse -Force
+          $global:LASTEXITCODE = 0
 
       - name: Package
         run: |

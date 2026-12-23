@@ -81,7 +81,8 @@ Phase phase_for(const std::string &code, bool running, bool test_run)
     if (code == "leaving") return Phase::Leaving;
     if (test_run || code == "test") return code == "test" ? Phase::Test : Phase::Starting;
     if (code == "live") return Phase::Live;
-    if (code == "waiting_host" || code == "waiting_room" || code == "waiting_permission") return Phase::Waiting;
+    if (code == "waiting_host" || code == "waiting_room" || code == "waiting_permission" || code == "waiting_user")
+        return Phase::Waiting;
     return Phase::Starting;   // starting, signing_in, joining, connecting, in_meeting, reconnecting, ended
 }
 
@@ -115,6 +116,10 @@ std::string hint_for(const std::string &code, const std::string &bot_name)
 {
     const std::string who = "\xE2\x80\x9C" + (bot_name.empty() ? std::string("SimpleSpeaker Feed") : bot_name) + "\xE2\x80\x9D";
     if (code == "waiting_host") return "It joins as soon as the host starts the meeting.";
+    if (code == "waiting_user")
+        return "Join the meeting in Zoom yourself, as the Zoom user you signed in with. " + who +
+               " follows as soon as you're in.";
+    if (code == "service_retry") return "Can't reach the sign-in service. It keeps trying.";
     if (code == "waiting_room") return "Admit " + who + " from the waiting room in Zoom.";
     if (code == "waiting_permission")
         return "In Zoom, the host allows recording for " + who + " or makes it a co-host.";

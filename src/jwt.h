@@ -6,6 +6,7 @@
 // Portable (no OpenSSL / BCrypt) so it can be unit-tested on any OS.
 namespace jwt {
 std::string sha256_hex(const std::string &data);                       // for tests
+std::string sha256_raw(const std::string &data);                       // raw 32 bytes
 std::string hmac_sha256(const std::string &key, const std::string &msg); // raw 32 bytes
 std::string base64url(const std::string &bytes);
 

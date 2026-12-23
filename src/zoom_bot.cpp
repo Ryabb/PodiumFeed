@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <ctime>
+#include <thread>
 
 namespace {
 std::wstring to_w(const std::string &s)
@@ -126,6 +127,12 @@ bool ZoomBot::start(const std::string &meeting_id, const std::string &passcode, 
         return false;
     }
     m_auth->SetEvent(this);
+    if (m_signin) {   // the JWT and on-behalf token come from the sign-in service
+        logx::info("Getting your Zoom sign-in from " + m_signin->service() + "...");
+        logx::status("meeting", "signing_in", "Signing in to Zoom...");
+        fetch_later(FetchFor::Auth, 0);
+        return true;
+    }
     if (!authenticate(error)) return false;
     logx::info("Signing in to Zoom...");
     logx::status("meeting", "signing_in", "Signing in to Zoom...");
@@ -134,13 +141,15 @@ bool ZoomBot::start(const std::string &meeting_id, const std::string &passcode, 
 
 bool ZoomBot::authenticate(std::string &error)
 {
-    const std::string token = jwt::make_sdk_jwt(m_cfg.client_id, m_cfg.client_secret,
-                                                static_cast<int64_t>(std::time(nullptr)) - 30);
-    if (token.empty()) {
-        error = "ZOOM_SDK_CLIENT_ID has unexpected characters.";
-        return false;
+    if (!m_signin) {   // with the sign-in service, m_w_jwt is already the service's JWT
+        const std::string token = jwt::make_sdk_jwt(m_cfg.client_id, m_cfg.client_secret,
+                                                    static_cast<int64_t>(std::time(nullptr)) - 30);
+        if (token.empty()) {
+            error = "ZOOM_SDK_CLIENT_ID has unexpected characters.";
+            return false;
+        }
+        m_w_jwt = to_w(token);
     }
-    m_w_jwt = to_w(token);
     ZOOMSDK::AuthContext ctx;
     ctx.jwt_token = m_w_jwt.c_str();
     const ZOOMSDK::SDKError err = m_auth->SDKAuth(ctx);
@@ -189,12 +198,14 @@ void ZoomBot::apply_settings()
 
 void ZoomBot::join()
 {
-    if (ZOOMSDK::CreateMeetingService(&m_meeting) != ZOOMSDK::SDKERR_SUCCESS || !m_meeting) {
-        logx::error("Zoom meeting service failed to start.");
-        finish(2);
-        return;
+    if (!m_meeting) {   // (joining again after "authorized user not in meeting" reuses it)
+        if (ZOOMSDK::CreateMeetingService(&m_meeting) != ZOOMSDK::SDKERR_SUCCESS || !m_meeting) {
+            logx::error("Zoom meeting service failed to start.");
+            finish(2);
+            return;
+        }
+        m_meeting->SetEvent(this);
     }
-    m_meeting->SetEvent(this);
 
     ZOOMSDK::JoinParam jp;  // zero-initialised by its constructor
     jp.userType = ZOOMSDK::SDK_UT_WITHOUT_LOGIN;
@@ -241,6 +252,8 @@ void ZoomBot::onMeetingStatusChanged(ZOOMSDK::MeetingStatus status, int result)
     case ZOOMSDK::MEETING_STATUS_INMEETING:
         logx::info("In the meeting.");
         logx::status("meeting", "in_meeting", "In meeting " + pretty_id(m_meeting_number));
+        m_obf_retries = 0;
+        m_wait_since_ms = 0;
         stop_raw();                  // permission must be re-checked after breakouts / reconnects
         m_in_meeting = true;
         m_privilege_requested = false;
@@ -265,6 +278,27 @@ void ZoomBot::onMeetingStatusChanged(ZOOMSDK::MeetingStatus status, int result)
         stop_raw();
         break;
     case ZOOMSDK::MEETING_STATUS_FAILED:
+        // Signed in with Zoom: the on-behalf token only works once the signed-in user is in
+        // the meeting. Zoom asks apps to retry every few seconds; each try needs a new token.
+        if (m_signin && !m_leaving &&
+            (result == ZOOMSDK::MEETING_FAIL_AUTHORIZED_USER_NOT_INMEETING ||
+             ((result == ZOOMSDK::MEETING_FAIL_ON_BEHALF_TOKEN_INVALID ||
+               result == ZOOMSDK::MEETING_FAIL_APP_PRIVILEGE_TOKEN_ERROR) && m_obf_retries++ < 3))) {
+            if (result == ZOOMSDK::MEETING_FAIL_AUTHORIZED_USER_NOT_INMEETING) {
+                if (m_signin_note != "not in meeting") {
+                    m_signin_note = "not in meeting";
+                    logx::info("Waiting for you to join meeting " + pretty_id(m_meeting_number) +
+                               " in Zoom (the Zoom user you signed in with). Trying again every few seconds.");
+                }
+                logx::status("meeting", "waiting_user", "Waiting for you to join the meeting in Zoom");
+            } else {
+                logx::warn("Zoom didn't accept the join token (code " + std::to_string(result) + "). Trying a new one.");
+            }
+            m_in_meeting = false;
+            stop_raw();
+            wait_for_user(FetchFor::Join, tick_ms());
+            break;
+        }
         logx::error("Could not join: " + fail_hint(result) + " (code " + std::to_string(result) + ")");
         logx::status("meeting", "failed", "Could not join: " + fail_hint(result) + " (code " + std::to_string(result) + ")");
         m_in_meeting = false;
@@ -591,8 +625,10 @@ void ZoomBot::tick(int64_t now_ms)
     if (m_reauth.exchange(false) && m_auth) {
         logx::info("Renewing Zoom sign-in...");
         std::string err;
-        if (!authenticate(err)) logx::warn(err);
+        if (m_signin) fetch_later(FetchFor::Renew, 0);   // a new JWT from the sign-in service
+        else if (!authenticate(err)) logx::warn(err);
     }
+    signin_tick(now_ms);
     if (m_in_meeting && m_meeting) follow_speaker(now_ms);
     send_fill_frame(now_ms);
     if (m_chat.enabled()) {
@@ -913,6 +949,135 @@ void ZoomBot::leave()
         m_meeting->Leave(ZOOMSDK::LEAVE_MEETING);
     } else {
         finish(0);
+    }
+}
+
+// ---- Sign-in service -------------------------------------------------------------
+
+void ZoomBot::fetch_later(FetchFor what, int64_t at_ms)
+{
+    m_fetch_for = what;
+    m_fetch_at_ms = at_ms;
+}
+
+void ZoomBot::signin_tick(int64_t now_ms)
+{
+    if (!m_signin) return;
+    if (m_fetch) {
+        const std::shared_ptr<Fetch> f = m_fetch;
+        {
+            std::lock_guard<std::mutex> lock(f->m);
+            if (!f->done) return;
+        }
+        m_fetch.reset();
+        if (m_leaving || m_finished) return;   // Stop was pressed while it was running
+        signin_answer(*f, now_ms);   // the thread is done with f
+        return;
+    }
+    if (m_fetch_for == FetchFor::None || now_ms < m_fetch_at_ms || m_leaving || m_finished) return;
+    auto f = std::make_shared<Fetch>();
+    m_fetch = f;
+    // Detached: a slow network must never hold up leaving; main() ends the process anyway.
+    std::thread([f, client = m_signin, mn = m_meeting_number] {
+        user_auth::JoinTokens t;
+        std::string msg;
+        const user_auth::Reply r = client->join_tokens(mn, t, msg);
+        std::lock_guard<std::mutex> lock(f->m);
+        f->reply = r;
+        f->tokens = std::move(t);
+        f->message = std::move(msg);
+        f->done = true;
+    }).detach();
+}
+
+void ZoomBot::wait_for_user(FetchFor what, int64_t now_ms)
+{
+    if (!m_wait_since_ms) m_wait_since_ms = now_ms;
+    const int64_t waited = now_ms - m_wait_since_ms;
+    if (waited > 30 * 60 * 1000LL) {
+        const std::string msg = "Gave up after 30 minutes: you didn't join meeting " + pretty_id(m_meeting_number) +
+                                " in Zoom as the user you signed in with.";
+        logx::error(msg);
+        logx::status("meeting", "failed", msg);
+        m_fetch_for = FetchFor::None;
+        finish(3);
+        return;
+    }
+    // Zoom asks for a retry every 1-5 s; after 2 minutes, every 10 s is plenty.
+    fetch_later(what, now_ms + (waited < 120000 ? 3000 : 10000));
+}
+
+void ZoomBot::signin_answer(const Fetch &f, int64_t now_ms)
+{
+    const FetchFor what = m_fetch_for;
+    if (f.reply != user_auth::Reply::Error) {
+        m_error_since_ms = 0;
+        m_error_count = 0;
+    }
+    switch (f.reply) {
+    case user_auth::Reply::Ok: {
+        if (!f.message.empty()) logx::warn(f.message);   // e.g. the new sign-in couldn't be saved
+        m_fetch_for = FetchFor::None;
+        m_w_obf = to_w(f.tokens.obf_token);
+        if (what == FetchFor::Join) {
+            join();
+            return;
+        }
+        m_w_jwt = to_w(f.tokens.jwt);
+        std::string err;
+        if (!authenticate(err)) {
+            logx::error(err);
+            if (what == FetchFor::Auth) {
+                logx::status("meeting", "failed", err);
+                finish(2);
+            }
+        } else if (what == FetchFor::Auth) {
+            m_signin_note.clear();
+            logx::info("Signing in to Zoom...");
+        }
+        return;
+    }
+    case user_auth::Reply::Wait:
+        if (what == FetchFor::Renew) {   // in the meeting already: try again a bit later
+            fetch_later(what, now_ms + 30000);
+            return;
+        }
+        if (m_signin_note != f.message) {
+            m_signin_note = f.message;
+            logx::info("Waiting for you to join meeting " + pretty_id(m_meeting_number) + " in Zoom (" + f.message + ").");
+        }
+        logx::status("meeting", "waiting_user", "Waiting for you to join the meeting in Zoom");
+        wait_for_user(what, now_ms);
+        return;
+    case user_auth::Reply::SignedOut:
+        m_fetch_for = FetchFor::None;
+        logx::error(f.message);
+        if (what == FetchFor::Renew) {
+            logx::warn("Staying in the meeting for now; sign in with Zoom again before the next one.");
+            return;
+        }
+        logx::status("meeting", "failed", f.message);
+        finish(2);
+        return;
+    case user_auth::Reply::Error: {
+        if (!m_error_since_ms) m_error_since_ms = now_ms;
+        const int64_t delay = std::min<int64_t>(60000, 5000LL << std::min(m_error_count++, 4));   // 5 s .. 60 s
+        if (m_signin_note != f.message) {
+            m_signin_note = f.message;
+            logx::warn(f.message + " Trying again shortly.");
+        }
+        if (what != FetchFor::Renew) {
+            if (now_ms - m_error_since_ms > 10 * 60 * 1000LL) {
+                logx::status("meeting", "failed", "The sign-in service kept failing: " + f.message);
+                m_fetch_for = FetchFor::None;
+                finish(2);
+                return;
+            }
+            logx::status("meeting", "service_retry", "Can't reach the sign-in service. Trying again...");
+        }
+        fetch_later(what, now_ms + delay);
+        return;
+    }
     }
 }
 

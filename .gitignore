@@ -6,3 +6,6 @@ third_party/zoom-sdk/
 .vs/
 *.user
 .DS_Store
+zoom-sign-in.dat
+.wrangler/
+node_modules/

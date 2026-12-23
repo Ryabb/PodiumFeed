@@ -98,6 +98,7 @@ std::string Config::apply(const std::map<std::string, std::string> &kv)
     if (auto v = get("ZOOM_SDK_CLIENT_SECRET")) client_secret = *v;
     if (auto v = get("ZOOM_ZAK")) zak = *v;
     if (auto v = get("ZOOM_OBF_TOKEN")) obf_token = *v;
+    if (auto v = get("SIGN_IN_SERVICE")) sign_in_service = *v;
     if (auto v = get("MEETING_ID")) meeting_id = *v;
     if (auto v = get("MEETING_PASSCODE")) meeting_passcode = *v;
     if (auto v = get("BOT_NAME")) bot_name = *v;

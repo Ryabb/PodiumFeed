@@ -24,6 +24,7 @@
 #include <thread>
 
 #if defined(ZSN_WIN)
+#include "sign_in.h"
 #include "zoom_bot.h"
 #include <windows.h>
 #endif
@@ -80,6 +81,9 @@ void usage()
         "  SimpleSpeakerFeed                           settings window (also: double-click the exe)\n"
         "  SimpleSpeakerFeed <meeting id> [passcode]   join a meeting\n"
         "  SimpleSpeakerFeed --test-pattern [seconds]  send colour bars + tone (no Zoom)\n"
+        "  SimpleSpeakerFeed --sign-in [--no-browser]  sign in with Zoom (no Client ID/Secret needed)\n"
+        "  SimpleSpeakerFeed --sign-out                forget the Zoom sign-in on this PC\n"
+        "  SimpleSpeakerFeed --check-sign-in <meeting id>  check the sign-in can get a join token (no join)\n"
         "  SimpleSpeakerFeed --help\n\n"
         "Settings come from .env next to the exe (see .env.example).\n"
         "Press Ctrl+C to leave the meeting and exit.\n";
@@ -170,6 +174,7 @@ int run(int argc, char **argv)
 {
     std::string meeting_id, passcode;
     bool test_pattern = false, window = argc == 1, window_asked = false, from_window = false;
+    bool do_sign_in = false, do_sign_out = false, no_browser = false, check_sign_in = false;
     int test_seconds = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -178,6 +183,14 @@ int run(int argc, char **argv)
             window = window_asked = true;
         } else if (a == "--from-window") {
             from_window = true;
+        } else if (a == "--sign-in") {
+            do_sign_in = true;
+        } else if (a == "--sign-out") {
+            do_sign_out = true;
+        } else if (a == "--no-browser") {
+            no_browser = true;
+        } else if (a == "--check-sign-in") {
+            check_sign_in = true;
         } else if (a == "--test-pattern") {
             test_pattern = true;
             if (i + 1 < argc && std::isdigit(static_cast<unsigned char>(argv[i + 1][0])))
@@ -234,6 +247,70 @@ int run(int argc, char **argv)
         logx::status("meeting", "failed", msg);
         return 1;
     };
+    if (do_sign_in || do_sign_out || check_sign_in) {
+#if defined(ZSN_WIN)
+        const std::string service = sign_in::service_url(cfg.sign_in_service);
+        if (check_sign_in) {   // the same calls a join makes, without the Zoom SDK
+            const std::string id = normalize_meeting_id(meeting_id);
+            if (id.empty() || service.empty()) {
+                logx::error(service.empty() ? "This copy has no sign-in service." : "Give a meeting ID: --check-sign-in <meeting id>");
+                return 1;
+            }
+            sign_in::Client client(service);
+            for (int attempt = 1;; ++attempt) {
+                user_auth::JoinTokens t;
+                std::string msg;
+                const user_auth::Reply rep = client.join_tokens(std::stoull(id), t, msg);
+                if (rep == user_auth::Reply::Ok) {
+                    logx::info("Sign-in OK: the service gave a join token for meeting " + id + " (JWT " +
+                               std::to_string(t.jwt.size()) + " chars, on-behalf token " +
+                               std::to_string(t.obf_token.size()) + " chars).");
+                    return 0;
+                }
+                if (rep != user_auth::Reply::Wait || attempt >= 3 || g_stop) {
+                    logx::error(msg);
+                    return rep == user_auth::Reply::Wait ? 3 : 1;
+                }
+                logx::info(msg + " Trying again...");
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+            }
+        }
+        if (do_sign_out) {
+            sign_in::forget();
+            logx::info("Signed out: the Zoom sign-in on this PC is deleted. To also remove the app from your Zoom "
+                       "account: Zoom App Marketplace > Manage > Added Apps > Remove.");
+            return 0;
+        }
+        if (service.empty()) {
+            logx::error("This copy has no sign-in service. Put your Zoom app's ZOOM_SDK_CLIENT_ID and "
+                        "ZOOM_SDK_CLIENT_SECRET in .env instead (or set SIGN_IN_SERVICE=https://...).");
+            return 1;
+        }
+        sign_in::Options opt;
+        opt.open_browser = !no_browser;
+        opt.on_url = [no_browser](const std::string &url) {
+            if (no_browser) {
+                logx::info("Open this link in a browser on this PC: " + url);
+                std::cout.flush();
+            } else {
+                logx::info("Your browser opens Zoom's sign-in page. Sign in and click Allow.");
+            }
+        };
+        opt.cancel = &g_stop;
+        std::string err;
+        if (!sign_in::sign_in(service, opt, err)) {
+            logx::error(err);
+            return 1;
+        }
+        logx::info("Signed in with Zoom. The sign-in is saved, encrypted for this Windows user, in " +
+                   sign_in::storage_path() + ".");
+        return 0;
+#else
+        logx::error("Signing in with Zoom is only supported on Windows.");
+        return 1;
+#endif
+    }
+
     if (from_window) {
         logx::enable_status(true);
         watch_stdin_for_stop();
@@ -252,9 +329,22 @@ int run(int argc, char **argv)
         const std::string id = normalize_meeting_id(meeting_id);
         if (id.empty()) return fail("\"" + meeting_id + "\" doesn't look like a Zoom meeting ID.");
         meeting_id = id;
-        if (cfg.client_id.empty() || cfg.client_secret.empty())
-            return fail("Set ZOOM_SDK_CLIENT_ID and ZOOM_SDK_CLIENT_SECRET in " + (dir / ".env").string());
     }
+#if defined(ZSN_WIN)
+    // No Client ID/Secret in .env: join as the Zoom user signed in through the sign-in service.
+    std::shared_ptr<sign_in::Client> signin;
+    if (!test_pattern && (cfg.client_id.empty() || cfg.client_secret.empty())) {
+        const std::string service = sign_in::service_url(cfg.sign_in_service);
+        if (service.empty())
+            return fail("Set ZOOM_SDK_CLIENT_ID and ZOOM_SDK_CLIENT_SECRET in " + (dir / ".env").u8string());
+        if (!sign_in::is_signed_in(service))
+            return fail("Sign in with Zoom first (button in the settings window, or SimpleSpeakerFeed --sign-in).");
+        signin = std::make_shared<sign_in::Client>(service);
+    }
+#else
+    if (!test_pattern && (cfg.client_id.empty() || cfg.client_secret.empty()))
+        return fail("Set ZOOM_SDK_CLIENT_ID and ZOOM_SDK_CLIENT_SECRET in " + (dir / ".env").string());
+#endif
 
     NdiSender ndi;
     std::string err;
@@ -281,6 +371,7 @@ int run(int argc, char **argv)
 
 #if defined(ZSN_WIN)
     ZoomBot bot(cfg, ndi, chat_out);
+    if (signin) bot.use_sign_in(signin);
     {
         int ow = 0, oh = 0;
         output_size(cfg.resolution, ow, oh);
