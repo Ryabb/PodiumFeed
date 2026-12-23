@@ -224,9 +224,13 @@ jobs:
           $notes = @'
           Unzip anywhere and run **SimpleSpeakerFeed.exe**.
 
-          You also need:
-          - your own Zoom Marketplace General App with Meeting SDK turned on: copy `.env.example` to `.env` next to the exe and paste its Client ID and Client Secret
-          - the [NDI Runtime 6.3+](https://github.com/DistroAV/DistroAV/wiki/1.-Installation#required---ndi-runtime), and OBS with DistroAV
+          Click **Sign in with Zoom**, then **Allow** in the browser. No Zoom app or keys of your own are needed.
+          Then join the meeting in Zoom yourself, enter its ID in the app and press **Join meeting**.
+
+          > Sign in with Zoom works for everyone once Zoom finishes reviewing the app. Until then, you can use your own
+          > Zoom Marketplace app instead: copy `.env.example` to `.env` next to the exe and paste its Client ID and Secret (see the README).
+
+          You also need the [NDI Runtime 6.3+](https://github.com/DistroAV/DistroAV/wiki/1.-Installation#required---ndi-runtime), and OBS with DistroAV.
 
           The exe isn't code-signed yet, so Windows SmartScreen may warn the first time: **More info → Run anyway**.
           '@
