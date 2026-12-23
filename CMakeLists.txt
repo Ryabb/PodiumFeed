@@ -16,7 +16,7 @@ endif()
 set(APP_VERSION_MAJOR ${CMAKE_MATCH_1})
 set(APP_VERSION_MINOR ${CMAKE_MATCH_2})
 set(APP_VERSION_PATCH ${CMAKE_MATCH_3})
-configure_file(res/version.h.in "${CMAKE_BINARY_DIR}/generated/version.h" @ONLY)
+configure_file(res/app_version.h.in "${CMAKE_BINARY_DIR}/generated/app_version.h" @ONLY)
 
 # ---- Core logic (no Zoom / NDI), unit-tested on any OS -----------------------
 add_library(speaker_core STATIC

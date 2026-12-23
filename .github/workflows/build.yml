@@ -2,10 +2,10 @@
 # Pushing a tag like v1.2.0 also makes a DRAFT GitHub release with the ready-to-run zip;
 # check it on the Releases page and press Publish.
 #
-# The Zoom Meeting SDK can't be in this public repo, so the Windows job downloads it from a
-# DRAFT release (tag $SDK_TAG, asset zoom-sdk-<version>-x64.zip holding h/, lib/, bin/).
-# Drafts are only visible to people with write access, so forks and pull requests from forks
-# can't read it: they only run the unit tests. Never publish that draft.
+# The Zoom Meeting SDK can't be in this public repo. The Windows job downloads it from the
+# draft release $SDK_TAG (zoom-sdk-<version>-x64.zip.enc: 16-byte IV + AES-256-CBC of a zip
+# holding h/, lib/, bin/) and decrypts it with the repo secret ZOOM_SDK_KEY (hex key).
+# Drafts and secrets aren't visible to forks, so fork pull requests only run the unit tests.
 #
 # No Zoom credentials are used or built in: every install brings its own Client ID/Secret in .env.
 
@@ -21,11 +21,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Build and run the unit tests
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -39,21 +45,42 @@ jobs:
     permissions:
       contents: write   # read the draft SDK release, draft releases for tags
     env:
-      GH_TOKEN: ${{ github.token }}
       SDK_TAG: zoom-sdk-7.2.6
+      SDK_ASSET: zoom-sdk-7.2.6-x64.zip.enc
+      SDK_SHA256: 0c7797b62614bcab6d9c1a2edb67df70dfbfadc8455478afa176220091fb0c13   # of the decrypted zip
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Get the Zoom Meeting SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZOOM_SDK_KEY: ${{ secrets.ZOOM_SDK_KEY }}
         run: |
-          gh release download $env:SDK_TAG -R $env:GITHUB_REPOSITORY -p 'zoom-sdk-*.zip' -D $env:RUNNER_TEMP
+          if (-not $env:ZOOM_SDK_KEY) { throw "Repo secret ZOOM_SDK_KEY is missing" }
+          gh release download $env:SDK_TAG -R $env:GITHUB_REPOSITORY -p $env:SDK_ASSET -D $env:RUNNER_TEMP
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $zip = Get-ChildItem "$env:RUNNER_TEMP\zoom-sdk-*.zip" | Select-Object -First 1
-          Expand-Archive $zip.FullName "$env:RUNNER_TEMP\zoom-sdk"
-          if (-not (Test-Path "$env:RUNNER_TEMP\zoom-sdk\lib\sdk.lib")) { throw "sdk.lib missing from $($zip.Name)" }
+          $enc = Join-Path $env:RUNNER_TEMP $env:SDK_ASSET
+          $zip = Join-Path $env:RUNNER_TEMP 'zoom-sdk.zip'
+          $aes = [Security.Cryptography.Aes]::Create()
+          $aes.Key = [Convert]::FromHexString($env:ZOOM_SDK_KEY)
+          $in = [IO.File]::OpenRead($enc)
+          $iv = [byte[]]::new(16)
+          if ($in.Read($iv, 0, 16) -ne 16) { throw "$env:SDK_ASSET is too short" }
+          $aes.IV = $iv
+          $cs = [Security.Cryptography.CryptoStream]::new($in, $aes.CreateDecryptor(), 'Read')
+          $out = [IO.File]::Create($zip)
+          $cs.CopyTo($out); $out.Close(); $cs.Close()
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:SDK_SHA256) { throw "SDK zip hash $hash doesn't match (wrong ZOOM_SDK_KEY?)" }
+          7z x $zip "-o$env:RUNNER_TEMP\zoom-sdk" -bso0 -bsp0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item $enc, $zip
+          if (-not (Test-Path "$env:RUNNER_TEMP\zoom-sdk\lib\sdk.lib")) { throw "sdk.lib missing from the SDK zip" }
 
       - name: Version
         id: version
@@ -71,7 +98,7 @@ jobs:
 
       - name: Build and test
         run: |
-          # No -G: CMake picks the newest Visual Studio on the runner.
+          # No -G: CMake picks the newest Visual Studio on the runner (the code builds with VS 2022 too).
           cmake -S . -B build -A x64 "-DZOOM_SDK_DIR=$env:RUNNER_TEMP\zoom-sdk" "-DAPP_VERSION=${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build --config Release
@@ -83,23 +110,42 @@ jobs:
 
       - name: Package
         run: |
-          $pkg = "$env:RUNNER_TEMP\pkg\${{ steps.version.outputs.name }}"
+          $pkg = "$env:RUNNER_TEMP\pkg"
           New-Item -ItemType Directory -Force $pkg | Out-Null
           Copy-Item build\Release\* $pkg -Recurse
           # Build leftovers that users don't need.
           Remove-Item "$pkg\unit_tests.exe", "$pkg\*.pdb", "$pkg\*.lib", "$pkg\*.exp", "$pkg\*.ilk" -ErrorAction SilentlyContinue
+          if (Test-Path "$pkg\.env") { throw ".env must never be packaged" }
+
           # The exe and Zoom's DLLs need the Visual C++ runtime: ship it next to the exe (app-local),
           # so PCs without the VC++ Redistributable still start the app.
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
-          if (-not $crt) { throw "Visual C++ runtime not found under $vs" }
-          Copy-Item "$crt\*.dll" $pkg
-          Copy-Item LICENSE, README.md $pkg
+          $redist = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" -TotalCount 1).Trim()
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\$redist\x64" -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
+          if (-not $crt) { throw "Visual C++ runtime $redist not found under $vs" }
+          Copy-Item "$($crt.FullName)\*.dll" $pkg
+
+          Copy-Item LICENSE $pkg
           if (Test-Path "$env:RUNNER_TEMP\zoom-sdk\OSS-LICENSE.pdf") {
             Copy-Item "$env:RUNNER_TEMP\zoom-sdk\OSS-LICENSE.pdf" "$pkg\ZOOM-SDK-OSS-LICENSE.pdf"
           }
-          if (Test-Path "$pkg\.env") { throw ".env must never be packaged" }
-          Compress-Archive $pkg "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}.zip"
+          $readme = @'
+          SimpleSpeaker Feed
+          ==================
+          Sends the active Zoom speaker (video + meeting audio) to OBS over NDI.
+
+          1. Install the NDI Runtime 6.3+ and OBS with the DistroAV plugin.
+          2. Create your own Zoom Marketplace General App with Meeting SDK turned on.
+          3. Copy .env.example to .env (in this folder) and paste the app's Client ID and Client Secret.
+          4. Double-click SimpleSpeakerFeed.exe.
+
+          Full guide: https://github.com/Ryabb/SimpleSpeakerFeed#readme
+          '@
+          Set-Content "$pkg\README.txt" $readme -Encoding utf8
+
+          # Files at the zip's root: "Extract All" then gives one folder named after the zip.
+          7z a -tzip "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}.zip" "$pkg\*" -mx=7 -bso0 -bsp0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -109,7 +155,16 @@ jobs:
 
       - name: Draft release
         if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          $zip = "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}.zip"
+          # Re-running the job replaces the zip instead of making a second release.
+          gh release view $env:GITHUB_REF_NAME -R $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $zip -R $env:GITHUB_REPOSITORY --clobber
+            exit $LASTEXITCODE
+          }
           $notes = @'
           Unzip anywhere and run **SimpleSpeakerFeed.exe**.
 
@@ -119,7 +174,7 @@ jobs:
 
           The exe isn't code-signed yet, so Windows SmartScreen may warn the first time: **More info → Run anyway**.
           '@
-          gh release create $env:GITHUB_REF_NAME "$env:RUNNER_TEMP\${{ steps.version.outputs.name }}.zip" `
-            -R $env:GITHUB_REPOSITORY --title "SimpleSpeaker Feed ${{ steps.version.outputs.version }}" `
+          gh release create $env:GITHUB_REF_NAME $zip -R $env:GITHUB_REPOSITORY `
+            --title "SimpleSpeaker Feed ${{ steps.version.outputs.version }}" `
             --notes $notes --generate-notes --verify-tag --draft
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
